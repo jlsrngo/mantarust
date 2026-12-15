@@ -30,6 +30,7 @@ pub mod multigrid;
 pub mod noisefield;
 pub mod particle;
 pub mod quaternion;
+pub mod rcmatrix;
 pub mod turbulencepart;
 pub mod vortexpart;
 pub mod vortexsheet;
