@@ -14,6 +14,7 @@ pub mod fluidsolver;
 pub mod edgecollapse;
 pub mod advection;
 pub mod extforces;
+pub mod flip;
 pub mod general;
 pub mod initplugins;
 pub mod grid;
