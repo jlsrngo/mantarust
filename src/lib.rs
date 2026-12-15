@@ -13,6 +13,7 @@ pub mod fastmarch;
 pub mod fluidsolver;
 pub mod edgecollapse;
 pub mod advection;
+pub mod apic;
 pub mod extforces;
 pub mod flip;
 pub mod general;
