@@ -23,7 +23,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 8 | `source/conjugategrad.h/.cpp` | `src/conjugategrad.rs` | ✅ (MG via trait, step 11) |
 | 9 | `source/fastmarch.h/.cpp` | `src/fastmarch.rs` | ✅ |
 | 10 | `source/levelset.h/.cpp` | `src/levelset.rs` | ✅ (createMesh deferred to mesh step) |
-| 11 | `source/multigrid.h/.cpp` | `src/multigrid.rs` | ⬜ |
+| 11 | `source/multigrid.h/.cpp` | `src/multigrid.rs` | ✅ |
 | 12 | `source/fluidsolver.h/.cpp` | `src/fluidsolver.rs` | ⬜ |
 | 13 | `source/shapes.h/.cpp` | `src/shapes.rs` | ⬜ |
 | 14 | `source/mesh.h/.cpp`, `edgecollapse.*` | `src/mesh.rs` | ⬜ |
