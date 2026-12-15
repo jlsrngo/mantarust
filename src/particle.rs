@@ -461,7 +461,7 @@ impl<S: PartLike> ParticleSystem<S> {
             if !self.is_active(idx as i64) { continue; }
             let mut p = self.data[idx].pos();
             if gradient.is_in_bounds_vec3(p, 0) {
-                let mut n = gradient.mac_get_interpolated(p);
+                let mut n = gradient.get_interpolated(p); // centered grid (upstream Grid<Vec3>::getInterpolated)
                 let dist = normalize(&mut n);
                 let dx = n * (-dist + 0.1 * (1.0 + rand.get_real()));
                 p += dx;
