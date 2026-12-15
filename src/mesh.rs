@@ -7,8 +7,8 @@
 //! update_data_fields() zeroes (documented deviation).
 
 use crate::general::{clamp as scalar_clamp, Error, IndexInt, SafeDivide};
-use crate::grid::{Grid, RealGrid, VecGrid};
-use crate::vectorbase::{clamp_vec3, cross, dot, get_normalized, norm, norm_square, normalize, to_vec3d, Real, Vec3};
+use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
+use crate::vectorbase::{clamp_vec3, cross, dot, get_normalized, norm, norm_square, normalize, to_vec3d, Real, Vec3, Vec3i};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Upstream Mesh::NodeFlags.
@@ -815,7 +815,219 @@ impl std::fmt::Debug for Mesh {
 /// Shared sanity maps type used by edgecollapse (upstream map<int,bool>).
 pub type TaintedTris = BTreeMap<i32, bool>;
 
+// ---------------------------------------------------------------------------
+// Part 14c: meshSDF rasterization + levelset-from-mesh
+// (upstream mesh.cpp rasterization section). parent_grid_size parameter
+// replaces the FluidSolver parent (mult factor), as upstream derives it
+// from mesh.getParent()->getGridSize().
+// ---------------------------------------------------------------------------
+
+use crate::levelset::levelset_new;
+
+fn c_index(pos: Vec3, s: Vec3i) -> i64 {
+    let p = Vec3i::new(pos.x as i32, pos.y as i32, pos.z as i32);
+    if p.x < 0 || p.y < 0 || p.z < 0 || p.x >= s.x || p.y >= s.y || p.z >= s.z { return -1; }
+    (p.x + s.x * (p.y + s.y * p.z)) as i64
+}
+
+/// Upstream meshSDF(mesh, levelset, sigma, cutoff).
+pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Real, parent_grid_size: Vec3i) {
+    let mut cutoff = cutoff_in;
+    if cutoff < 0.0 { cutoff = 2.0 * sigma; }
+    let max_edge_length = 0.75f32;
+    let num_samples_per_cell = 0.75f32;
+    let grid_res = levelset.get_size();
+    let mult = Vec3::new(grid_res.x as Real / parent_grid_size.x as Real, grid_res.y as Real / parent_grid_size.y as Real, grid_res.z as Real / parent_grid_size.z as Real);
+    let mut center: Vec<Vec3> = Vec::new();
+    let mut normals: Vec<Vec3> = Vec::new();
+    let mut sample_points: Vec<Vec3> = Vec::new();
+    for i in 0..mesh.num_tris() {
+        center.push(mesh.get_face_center(i) * mult);
+        normals.push(mesh.get_face_normal(i));
+        let mut big_edges: i32 = 0;
+        for edge in 0..3 {
+            if norm(mesh.get_edge(i, edge)) > max_edge_length { big_edges += 1 << edge; }
+        }
+        if big_edges > 0 {
+            sample_points.clear();
+            let num_samples0 = (norm(mesh.get_edge(i, 1)) * num_samples_per_cell) as i32;
+            let num_samples1 = (norm(mesh.get_edge(i, 2)) * num_samples_per_cell) as i32;
+            let num_samples2 = (norm(mesh.get_edge(i, 0)) * num_samples_per_cell) as i32;
+            let (iter_a, point_a, iter_b, point_b) = if big_edges & (1 << 0) == 0 {
+                (num_samples1, 0i32, num_samples2, 1i32)
+            } else if big_edges & (1 << 1) == 0 {
+                (num_samples2, 1i32, num_samples0, 2i32)
+            } else {
+                (num_samples0, 2i32, num_samples1, 0i32)
+            };
+            for sample0 in 0..iter_a {
+                let u = sample0 as Real / iter_a as Real;
+                for sample1 in 0..iter_b {
+                    let v = sample1 as Real / iter_b as Real;
+                    let w = 1.0 - u - v;
+                    if w < 0.0 { continue; }
+                    let sp = mesh.get_node_pos(i, point_a) * mult * u
+                        + mesh.get_node_pos(i, point_b) * mult * v
+                        + mesh.get_node_pos(i, 3 - point_a - point_b) * mult * w;
+                    sample_points.push(sp);
+                    normals.push(mesh.get_face_normal(i));
+                }
+            }
+            center.extend(sample_points.iter().copied());
+        }
+    }
+    levelset.set_const(-cutoff);
+    // 1. count sources per cell
+    let mut src_per_cell = vec![0i32; levelset.len()];
+    let mut src_cell_start = vec![0i32; levelset.len()];
+    for c in &center {
+        let idx = c_index(*c, grid_res);
+        if idx >= 0 { src_per_cell[idx as usize] += 1; }
+    }
+    // 2. start index lookup (flat order = FOR_IJK order)
+    let mut cnt = 0i32;
+    for idx in 0..src_cell_start.len() {
+        src_cell_start[idx] = cnt;
+        cnt += src_per_cell[idx];
+    }
+    // 3. reorder sources
+    let mut reorder_pos = vec![Vec3::ZERO; center.len()];
+    let mut reorder_normal = vec![Vec3::ZERO; center.len()];
+    {
+        let mut cur = vec![0i32; levelset.len()];
+        for i in 0..center.len() {
+            let idx = c_index(center[i], grid_res);
+            if idx < 0 { continue; }
+            let idx2 = (src_cell_start[idx as usize] + cur[idx as usize]) as usize;
+            reorder_pos[idx2] = center[i];
+            reorder_normal[idx2] = normals[i];
+            cur[idx as usize] += 1;
+        }
+    }
+    let safe_radius = cutoff + 3.0f32.sqrt() * 0.5;
+    let safe_radius2 = safe_radius * safe_radius;
+    let cutoff2 = cutoff * cutoff;
+    let isigma2 = 1.0 / (sigma * sigma);
+    let int_radius = (cutoff + 0.5) as i32;
+    // SDFKernel
+    let (sx, sy, sz) = (grid_res.x, grid_res.y, grid_res.z);
+    for cell_z in 0..sz {
+        for cell_y in 0..sy {
+            for cell_x in 0..sx {
+                let cpos = Vec3::new(cell_x as Real + 0.5, cell_y as Real + 0.5, cell_z as Real + 0.5);
+                let mut sum = 0.0f32;
+                let mut dist = 0.0f32;
+                let min_x = (cell_x - int_radius).max(0);
+                let max_x = (cell_x + int_radius).min(sx - 1);
+                let min_y = (cell_y - int_radius).max(0);
+                let max_y = (cell_y + int_radius).min(sy - 1);
+                let min_z = (cell_z - int_radius).max(0);
+                let max_z = (cell_z + int_radius).min(sz - 1);
+                for bi in min_x..=max_x {
+                    for bj in min_y..=max_y {
+                        for bk in min_z..=max_z {
+                            let d = Vec3::new((cell_x - bi) as Real, (cell_y - bj) as Real, (cell_z - bk) as Real);
+                            if norm_square(d) > safe_radius2 { continue; }
+                            let block = (bi + sx * (bj + sy * bk)) as usize;
+                            let slen = src_per_cell[block];
+                            if slen == 0 { continue; }
+                            let start = src_cell_start[block] as usize;
+                            for s in 0..slen {
+                                let si = start + s as usize;
+                                if si >= reorder_pos.len() { continue; }
+                                let r = cpos - reorder_pos[si];
+                                let r2 = norm_square(r);
+                                if r2 < cutoff2 {
+                                    let w = (-r2 * isigma2).exp();
+                                    sum += w;
+                                    dist += dot(reorder_normal[si], r) * w;
+                                }
+                            }
+                        }
+                    }
+                }
+                if sum > 0.0 { levelset.set(cell_x, cell_y, cell_z, dist / sum); }
+            }
+        }
+    }
+    // floodfill outside (upstream stack algorithm)
+    let mut outside: Vec<Vec3i> = Vec::new();
+    for k in 0..sz {
+        for j in 0..sy {
+            for i in 0..sx {
+                if *levelset.get(i, j, k) >= cutoff - 1.0 { outside.push(Vec3i::new(i, j, k)); }
+            }
+        }
+    }
+    while let Some(c) = outside.pop() {
+        levelset.set(c.x, c.y, c.z, cutoff);
+        if c.x > 0 && *levelset.get(c.x - 1, c.y, c.z) < 0.0 { outside.push(Vec3i::new(c.x - 1, c.y, c.z)); }
+        if c.y > 0 && *levelset.get(c.x, c.y - 1, c.z) < 0.0 { outside.push(Vec3i::new(c.x, c.y - 1, c.z)); }
+        if c.z > 0 && *levelset.get(c.x, c.y, c.z - 1) < 0.0 { outside.push(Vec3i::new(c.x, c.y, c.z - 1)); }
+        if c.x < sx - 1 && *levelset.get(c.x + 1, c.y, c.z) < 0.0 { outside.push(Vec3i::new(c.x + 1, c.y, c.z)); }
+        if c.y < sy - 1 && *levelset.get(c.x, c.y + 1, c.z) < 0.0 { outside.push(Vec3i::new(c.x, c.y + 1, c.z)); }
+        if c.z < sz - 1 && *levelset.get(c.x, c.y, c.z + 1) < 0.0 { outside.push(Vec3i::new(c.x, c.y, c.z + 1)); }
+    }
+}
+
+impl Mesh {
+    /// Upstream Mesh::computeLevelset(levelset, sigma, cutoff=-1).
+    pub fn compute_levelset(&self, levelset: &mut RealGrid, sigma: Real, cutoff: Real, parent_grid_size: Vec3i) {
+        mesh_sdf(self, levelset, sigma, cutoff, parent_grid_size);
+    }
+    /// Upstream Mesh::getLevelset(sigma, cutoff=-1).
+    pub fn get_levelset(&self, sigma: Real, cutoff: Real, parent_grid_size: Vec3i) -> RealGrid {
+        let mut phi = levelset_new(parent_grid_size, parent_grid_size.z > 1);
+        mesh_sdf(self, &mut phi, sigma, cutoff, parent_grid_size);
+        phi
+    }
+    /// Upstream Mesh::applyMeshToGrid (typed grid; MAC handled as Vec3 grid).
+    pub fn apply_mesh_to_grid<T: Clone>(&self, grid: &mut Grid<T>, value: T, respect_flags: Option<&FlagGrid>, cutoff: Real, mesh_sigma: Real, parent_grid_size: Vec3i) {
+        let mut sdf = levelset_new(grid.get_size(), grid.is_3d());
+        mesh_sdf(self, &mut sdf, mesh_sigma, cutoff, parent_grid_size);
+        let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
+        for (i, j, k) in crate::kernel::for_ijk(sx, sy, sz, is3) {
+            if let Some(f) = respect_flags { if f.is_obstacle(i, j, k) { continue; } }
+            if *sdf.get(i, j, k) < 0.0 { grid.set(i, j, k, value.clone()); }
+        }
+    }
+}
+
 #[cfg(test)]
+mod mesh_sdf_tests {
+    use super::*;
+    fn big_tetra() -> Mesh {
+        // axis-aligned cube [3,6]^3, outward windings
+        let mut m = Mesh::new();
+        for v in [Vec3::new(3.0,3.0,3.0), Vec3::new(6.0,3.0,3.0), Vec3::new(6.0,6.0,3.0), Vec3::new(3.0,6.0,3.0),
+                  Vec3::new(3.0,3.0,6.0), Vec3::new(6.0,3.0,6.0), Vec3::new(6.0,6.0,6.0), Vec3::new(3.0,6.0,6.0)] {
+            m.add_node(Node::new(v));
+        }
+        for t in [(0,2,1),(0,3,2),(4,5,6),(4,6,7),(0,1,5),(0,5,4),(3,7,6),(3,6,2),(0,4,7),(0,7,3),(1,2,6),(1,6,5)] {
+            m.add_tri(Triangle::new(t.0, t.1, t.2));
+        }
+        m
+    }
+    #[test] fn sdf_inside_outside() {
+        let m = big_tetra();
+        let size = Vec3i::new(9, 9, 9);
+        let mut phi = levelset_new(size, true);
+        m.compute_levelset(&mut phi, 1.0, -1.0, size);
+        assert!(phi[(4, 4, 4)] < 0.0, "inside {}", phi[(4, 4, 4)]);
+        assert!(phi[(8, 8, 8)] > 0.0, "outside {}", phi[(8, 8, 8)]);
+        assert!(phi[(0, 0, 0)] > 0.0, "corner {}", phi[(0, 0, 0)]);
+        let phi2 = m.get_levelset(1.0, -1.0, size);
+        assert_eq!(phi2.data(), phi.data());
+        let mut g = Grid::<i32>::new(size, true);
+        m.apply_mesh_to_grid(&mut g, 7, None, -1.0, 1.0, size);
+        assert_eq!(g[(4, 4, 4)], 7);
+        assert_eq!(g[(8, 8, 8)], 0);
+        let small = Mesh::new();
+        let mut phi3 = levelset_new(Vec3i::new(4, 4, 4), true);
+        mesh_sdf(&small, &mut phi3, 1.0, 2.0, Vec3i::new(4, 4, 4)); // no nodes: must not panic
+        assert!(phi3.data().iter().all(|v| v.is_finite()));
+    }
+}#[cfg(test)]
 mod tests {
     use super::*;
     fn tetra() -> Mesh {
