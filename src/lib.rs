@@ -24,6 +24,7 @@ pub mod integrator;
 pub mod randomstream;
 pub mod solvana;
 pub mod interpol;
+pub mod kepsilon;
 pub mod kernel;
 pub mod levelset;
 pub mod mcubes;
