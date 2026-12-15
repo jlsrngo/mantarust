@@ -598,6 +598,236 @@ mod grid_ops_tests {
         g *= 2.0; assert_eq!(g[0], 10.0);
     }
 }
+// ---------------------------------------------------------------------------
+// Part 5d: MACGrid + interpolated access + MAC<->Vec3 copies
+// (upstream MACGrid in grid.h, kn* kernels + copy/resample in grid.cpp).
+// Rust has no override: MAC interpolation is mac_get_interpolated*.
+// Levelset copies deferred to the levelset step.
+// ---------------------------------------------------------------------------
+
+use crate::interpol::{self, CubicCell, InterpCell};
+
+impl<T: Clone + InterpCell> Grid<T> {
+    /// Upstream getInterpolated(pos) (cell-centered trilinear).
+    pub fn get_interpolated(&self, pos: Vec3) -> T {
+        interpol::interpol(self.data(), self.get_size(), self.get_stride_z() as i32, pos)
+    }
+    /// Upstream setInterpolated(pos, val, sumBuffer).
+    pub fn set_interpolated(&mut self, pos: Vec3, val: T, sum: &mut Grid<Real>) {
+        let (size, z) = (self.get_size(), self.get_stride_z() as i32);
+        interpol::set_interpol(&mut self.data, size, z, pos, val, &mut sum.data);
+    }
+}
+impl<T: Clone + CubicCell> Grid<T> {
+    /// Upstream getInterpolatedHi(pos, order): 1=linear, 2=cubic,
+    /// other -> Err (upstream assertMsg "Unknown interpolation order").
+    pub fn get_interpolated_hi(&self, pos: Vec3, order: i32) -> Result<T, Error> {
+        let (size, z) = (self.get_size(), self.get_stride_z() as i32);
+        match order {
+            1 => Ok(interpol::interpol(self.data(), size, z, pos)),
+            2 => Ok(interpol::interpol_cubic(self.data(), size, z, pos)),
+            _ => Err(Error::new(format!("Unknown interpolation order {}", order))),
+        }
+    }
+}
+
+/// Upstream PYTHON class MACGrid : public Grid<Vec3> (type TypeMAC|TypeVec3).
+pub type MACGrid = Grid<Vec3>;
+
+impl Grid<Vec3> {
+    /// Upstream MACGrid(parent, show) constructor (type marker 12).
+    pub fn mac_new(size: Vec3i, is_3d: bool) -> Self {
+        let mut g = Self::new(size, is_3d);
+        g.base_mut().set_type(TYPE_MAC_VEC3);
+        g
+    }
+    fn at(&self, idx: IndexInt) -> Vec3 { self.data()[idx as usize] }
+    /// Upstream getCentered(i,j,k).
+    pub fn get_centered(&self, i: i32, j: i32, k: i32) -> Vec3 {
+        let idx = self.base.index(i, j, k);
+        let mut v = Vec3::new(0.5 * (self.at(idx).x + self.at(idx + 1).x), 0.5 * (self.at(idx).y + self.at(idx + self.get_size_x() as IndexInt).y), 0.0);
+        if self.is_3d() { v.z = 0.5 * (self.at(idx).z + self.at(idx + self.get_stride_z()).z); }
+        v
+    }
+    pub fn get_centered_pos(&self, pos: Vec3i) -> Vec3 { self.get_centered(pos.x, pos.y, pos.z) }
+    /// Upstream getAtMACX(i,j,k).
+    pub fn get_at_mac_x(&self, i: i32, j: i32, k: i32) -> Vec3 {
+        let idx = self.base.index(i, j, k);
+        let sx = self.get_size_x() as IndexInt;
+        let mut v = Vec3::new(self.at(idx).x, 0.25 * (self.at(idx).y + self.at(idx - 1).y + self.at(idx + sx).y + self.at(idx + sx - 1).y), 0.0);
+        if self.is_3d() { let sz = self.get_stride_z(); v.z = 0.25 * (self.at(idx).z + self.at(idx - 1).z + self.at(idx + sz).z + self.at(idx + sz - 1).z); }
+        v
+    }
+    /// Upstream getAtMACY(i,j,k).
+    pub fn get_at_mac_y(&self, i: i32, j: i32, k: i32) -> Vec3 {
+        let idx = self.base.index(i, j, k);
+        let sx = self.get_size_x() as IndexInt;
+        let mut v = Vec3::new(0.25 * (self.at(idx).x + self.at(idx - sx).x + self.at(idx + 1).x + self.at(idx + 1 - sx).x), self.at(idx).y, 0.0);
+        if self.is_3d() { let sz = self.get_stride_z(); v.z = 0.25 * (self.at(idx).z + self.at(idx - sx).z + self.at(idx + sz).z + self.at(idx + sz - sx).z); }
+        v
+    }
+    /// Upstream getAtMACZ(i,j,k) (all components always computed).
+    pub fn get_at_mac_z(&self, i: i32, j: i32, k: i32) -> Vec3 {
+        let idx = self.base.index(i, j, k);
+        let (sx, sz) = (self.get_size_x() as IndexInt, self.get_stride_z());
+        Vec3::new(
+            0.25 * (self.at(idx).x + self.at(idx - sz).x + self.at(idx + 1).x + self.at(idx + 1 - sz).x),
+            0.25 * (self.at(idx).y + self.at(idx - sz).y + self.at(idx + sx).y + self.at(idx + sx - sz).y),
+            self.at(idx).z)
+    }
+    /// Upstream MACGrid::getInterpolated (interpolMAC; named mac_* in Rust).
+    pub fn mac_get_interpolated(&self, pos: Vec3) -> Vec3 {
+        interpol::interpol_mac(self.data(), self.get_size(), self.get_stride_z() as i32, pos)
+    }
+    /// Upstream MACGrid::setInterpolated (setInterpolMAC).
+    pub fn mac_set_interpolated(&mut self, pos: Vec3, val: Vec3, sum: &mut [Vec3]) {
+        let (size, z) = (self.get_size(), self.get_stride_z() as i32);
+        interpol::set_interpol_mac(&mut self.data, size, z, pos, val, sum);
+    }
+    /// Upstream getInterpolatedHi for MAC (order 1 linear / 2 cubic).
+    pub fn mac_get_interpolated_hi(&self, pos: Vec3, order: i32) -> Result<Vec3, Error> {
+        let (size, z) = (self.get_size(), self.get_stride_z() as i32);
+        match order {
+            1 => Ok(interpol::interpol_mac(self.data(), size, z, pos)),
+            2 => Ok(interpol::interpol_cubic_mac(self.data(), size, z, pos)),
+            _ => Err(Error::new(format!("Unknown interpolation order {}", order))),
+        }
+    }
+    /// Upstream getInterpolatedComponent<comp> Hi (order 1 linear, 2 cubic).
+    pub fn mac_get_interpolated_component(&self, comp: usize, pos: Vec3, order: i32) -> Result<Real, Error> {
+        match order {
+            1 => Ok(interpol::interpol_component(self.data(), self.get_size(), self.get_stride_z() as i32, pos, comp)),
+            2 => Ok(self.mac_get_interpolated_hi(pos, 2)?[comp]),
+            _ => Err(Error::new(format!("Unknown interpolation order {}", order))),
+        }
+    }
+    /// Upstream setBoundMAC(value, boundaryWidth, normalOnly=false).
+    pub fn set_bound_mac(&mut self, value: Vec3, w: i32, normal_only: bool) {
+        let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
+        for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
+            let cell = self.get_mut(i, j, k);
+            if normal_only {
+                if i <= w || i >= sx - w { cell.x = value.x; }
+                if j <= w || j >= sy - w { cell.y = value.y; }
+                if is3 && (k <= w || k >= sz - w) { cell.z = value.z; }
+            } else {
+                if i <= w || i >= sx - w || j <= w - 1 || j >= sy - 1 - w || (is3 && (k <= w - 1 || k >= sz - 1 - w)) { cell.x = value.x; }
+                if i <= w - 1 || i >= sx - 1 - w || j <= w || j >= sy - w || (is3 && (k <= w - 1 || k >= sz - 1 - w)) { cell.y = value.y; }
+                if i <= w - 1 || i >= sx - 1 - w || j <= w - 1 || j >= sy - 1 - w || (is3 && (k <= w || k >= sz - w)) { cell.z = value.z; }
+            }
+        }
+    }
+}
+
+/// Upstream copyMacToVec3 / convertMacToVec3 (deprecated alias, debMsg 1).
+pub fn copy_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
+    assert_eq!(source.len(), target.len());
+    target.data_mut().clone_from_slice(source.data());
+}
+pub fn convert_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
+    crate::deb_msg!(1, "Deprecated - do not use convertMacToVec3... use copyMacToVec3 instead");
+    copy_mac_to_vec3(source, target);
+}
+/// Upstream resampleVec3ToMac (bnd=1 kernel; boundary cells untouched).
+pub fn resample_vec3_to_mac(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
+    let is3 = target.is_3d();
+    for (i, j, k) in kernel::for_ijk_bnd(source.get_size_x(), source.get_size_y(), source.get_size_z(), is3, 1) {
+        let c = source.get(i, j, k);
+        let cell = target.get_mut(i, j, k);
+        cell.x = 0.5 * (source.get(i - 1, j, k).x + c.x);
+        cell.y = 0.5 * (source.get(i, j - 1, k).y + c.y);
+        if is3 { cell.z = 0.5 * (source.get(i, j, k - 1).z + c.z); }
+    }
+}
+/// Upstream resampleMacToVec3 (bnd=1, getCentered).
+pub fn resample_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
+    for (i, j, k) in kernel::for_ijk_bnd(source.get_size_x(), source.get_size_y(), source.get_size_z(), source.is_3d(), 1) {
+        let v = source.get_centered(i, j, k);
+        target.set(i, j, k, v);
+    }
+}
+/// Upstream copyVec3ToReal.
+pub fn copy_vec3_to_real(source: &Grid<Vec3>, tx: &mut Grid<Real>, ty: &mut Grid<Real>, tz: &mut Grid<Real>) {
+    for (c, o) in tx.data_mut().iter_mut().zip(source.data().iter()) { *c = o.x; }
+    for (c, o) in ty.data_mut().iter_mut().zip(source.data().iter()) { *c = o.y; }
+    for (c, o) in tz.data_mut().iter_mut().zip(source.data().iter()) { *c = o.z; }
+}
+/// Upstream copyRealToVec3.
+pub fn copy_real_to_vec3(sx: &Grid<Real>, sy: &Grid<Real>, sz: &Grid<Real>, target: &mut Grid<Vec3>) {
+    for (i, (x, y)) in sx.data().iter().zip(sy.data().iter()).enumerate() {
+        target.data_mut()[i] = Vec3::new(*x, *y, sz.data()[i]);
+    }
+}
+
+#[cfg(test)]
+mod mac_tests {
+    use super::*;
+    fn lin_mac() -> Grid<Vec3> {
+        let mut g = Grid::mac_new(Vec3i::new(4, 4, 4), true);
+        for k in 0..3 { for j in 0..4 { for i in 0..4 { g.set(i, j, k, Vec3::new(i as Real, j as Real, k as Real)); } } }
+        for j in 0..4 { for i in 0..4 { g.set(i, j, 3, Vec3::new(i as Real, j as Real, 3.0)); } }
+        g
+    }
+    #[test] fn mac_type_and_samples() {
+        let g = lin_mac();
+        assert_eq!(g.get_grid_type(), TYPE_MAC_VEC3);
+        let c = g.get_centered(1, 1, 1);
+        assert!((c.x - 1.5).abs() < 1e-6 && (c.y - 1.5).abs() < 1e-6 && (c.z - 1.5).abs() < 1e-6, "{c}");
+        let ax = g.get_at_mac_x(2, 1, 1);
+        assert!((ax.x - 2.0).abs() < 1e-6, "{ax}");
+        let ay = g.get_at_mac_y(1, 2, 1);
+        assert!((ay.y - 2.0).abs() < 1e-6, "{ay}");
+        let az = g.get_at_mac_z(1, 1, 2);
+        assert!((az.z - 2.0).abs() < 1e-6, "{az}");
+        let cg = Grid::mac_new(Vec3i::new(4, 4, 4), true);
+        let mut cg2 = cg.clone(); cg2.set_const(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(cg2.get_centered(1, 1, 1), Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(cg2.get_at_mac_x(1, 1, 1), Vec3::new(1.0, 2.0, 3.0));
+    }
+    #[test] fn mac_interp_access() {
+        let mut g = Grid::mac_new(Vec3i::new(4, 4, 4), true);
+        g.set_const(Vec3::new(1.0, 2.0, 3.0));
+        let v = g.mac_get_interpolated(Vec3::new(1.3, 1.7, 0.9));
+        assert!((v.x - 1.0).abs() < 1e-5 && (v.y - 2.0).abs() < 1e-5 && (v.z - 3.0).abs() < 1e-5, "{v}");
+        assert_eq!(g.mac_get_interpolated_hi(Vec3::new(1.0, 1.0, 1.0), 2).unwrap(), v * 0.0 + Vec3::new(1.0, 2.0, 3.0));
+        assert!(g.mac_get_interpolated_hi(Vec3::new(1.0, 1.0, 1.0), 3).is_err());
+        assert!((g.mac_get_interpolated_component(1, Vec3::new(1.0, 1.0, 1.0), 1).unwrap() - 2.0).abs() < 1e-5);
+        let mut sum = vec![Vec3::ZERO; 64];
+        g.mac_set_interpolated(Vec3::new(1.5, 1.5, 1.5), Vec3::new(4.0, 4.0, 4.0), &mut sum);
+        let tx: Real = sum.iter().map(|c| c.x).sum();
+        assert!((tx - 1.0).abs() < 1e-5, "{tx}");
+        let mut rg = RealGrid::new(Vec3i::new(4, 4, 4), true);
+        let mut rsum = RealGrid::new(Vec3i::new(4, 4, 4), true);
+        rg.set_interpolated(Vec3::new(0.5, 0.5, 0.5), 2.0, &mut rsum);
+        assert!((rg[0] - 2.0).abs() < 1e-6);
+        assert_eq!(rg.get_interpolated_hi(Vec3::new(0.5, 0.5, 0.5), 1).unwrap(), 2.0);
+    }
+    #[test] fn mac_bound_and_resample() {
+        let mut g = Grid::mac_new(Vec3i::new(5, 5, 5), true);
+        g.set_bound_mac(Vec3::new(9.0, 9.0, 9.0), 1, true);
+        assert_eq!(g[(0, 2, 2)].x, 9.0);
+        assert_eq!(g[(2, 0, 2)].y, 9.0);
+        assert_eq!(g[(2, 2, 0)].z, 9.0);
+        assert_eq!(g[(2, 2, 2)], Vec3::ZERO);
+        let src = lin_mac();
+        let mut tgt = Grid::<Vec3>::new(Vec3i::new(4, 4, 4), true);
+        resample_mac_to_vec3(&src, &mut tgt);
+        assert_eq!(tgt[(1, 1, 1)], src.get_centered(1, 1, 1));
+        let mut mac = Grid::mac_new(Vec3i::new(4, 4, 4), true);
+        resample_vec3_to_mac(&src, &mut mac);
+        let cell = mac[(2, 1, 1)];
+        assert!((cell.x - 1.5).abs() < 1e-6, "{cell}"); // 0.5*(src(1,1,1).x + src(2,1,1).x)
+        let mut cp = Grid::<Vec3>::new(Vec3i::new(4, 4, 4), true);
+        copy_mac_to_vec3(&src, &mut cp);
+        assert_eq!(cp.data(), src.data());
+        let (mut tx, mut ty, mut tz) = (RealGrid::new(Vec3i::new(4, 4, 4), true), RealGrid::new(Vec3i::new(4, 4, 4), true), RealGrid::new(Vec3i::new(4, 4, 4), true));
+        copy_vec3_to_real(&src, &mut tx, &mut ty, &mut tz);
+        assert_eq!(tx[(2, 1, 1)], 2.0); assert_eq!(ty[(2, 1, 1)], 1.0);
+        let mut back = Grid::<Vec3>::new(Vec3i::new(4, 4, 4), true);
+        copy_real_to_vec3(&tx, &ty, &tz, &mut back);
+        assert_eq!(back.data(), src.data());
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
