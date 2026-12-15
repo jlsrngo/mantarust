@@ -24,6 +24,7 @@ pub mod mcubes;
 pub mod mesh;
 pub mod shapes;
 pub mod multigrid;
+pub mod particle;
 pub mod timing;
 pub mod vector4d;
 pub mod vectorbase;
