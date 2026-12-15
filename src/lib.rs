@@ -7,6 +7,7 @@
 //! Upstream reference commit: `494445143507296d16e467160c1889be657f8f74`
 //! License: Apache-2.0 (same as upstream), see `LICENSE`.
 
+pub mod commonkernels;
 pub mod general;
 pub mod grid;
 pub mod interpol;
