@@ -28,6 +28,7 @@ pub mod kernel;
 pub mod levelset;
 pub mod mcubes;
 pub mod mesh;
+pub mod meshplugins;
 pub mod shapes;
 pub mod simpleimage;
 pub mod matrixbase;
