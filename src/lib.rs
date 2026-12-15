@@ -8,6 +8,7 @@
 //! License: Apache-2.0 (same as upstream), see `LICENSE`.
 
 pub mod commonkernels;
+pub mod conjugategrad;
 pub mod general;
 pub mod grid;
 pub mod grid4d;
