@@ -40,6 +40,7 @@ pub mod quaternion;
 pub mod rcmatrix;
 pub mod turbulencepart;
 pub mod vortexpart;
+pub mod vortexplugins;
 pub mod vortexsheet;
 pub mod timing;
 pub mod vector4d;
