@@ -16,7 +16,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 1 | `source/util/vectorbase.h/.cpp` | `src/vectorbase.rs` | ✅ |
 | 2 | `source/general.h/.cpp` | `src/general.rs` | ✅ |
 | 3 | `source/timing.h/.cpp` | `src/timing.rs` | ✅ |
-| 4 | `source/kernel.h/.cpp` | `src/kernel.rs` | ⬜ |
+| 4 | `source/kernel.h/.cpp` | `src/kernel.rs` | ✅ |
 | 5 | `source/grid.h/.cpp` | `src/grid.rs` | ⬜ |
 | 6 | `source/commonkernels.h` | `src/commonkernels.rs` | ⬜ |
 | 7 | `source/grid4d.h/.cpp` | `src/grid4d.rs` | ⬜ |
