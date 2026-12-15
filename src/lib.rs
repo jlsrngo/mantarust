@@ -11,6 +11,7 @@ pub mod commonkernels;
 pub mod conjugategrad;
 pub mod fastmarch;
 pub mod fluidsolver;
+pub mod edgecollapse;
 pub mod general;
 pub mod grid;
 pub mod grid4d;

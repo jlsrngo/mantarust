@@ -355,6 +355,7 @@ impl Mesh {
     pub fn node_channel(&self, i: usize) -> &dyn NodeChannel { &*self.node_channels[i] }
     pub fn node_channel_mut(&mut self, i: usize) -> &mut dyn NodeChannel { &mut *self.node_channels[i] }
     pub fn tri_channel(&self, i: usize) -> &dyn TriChannel { &*self.tri_channels[i] }
+    pub fn tri_channel_mut(&mut self, i: usize) -> &mut dyn TriChannel { &mut *self.tri_channels[i] }
     pub fn mdata(&self, i: usize) -> &dyn MeshDataBase { &*self.mdata[i] }
 
     pub fn is_node_fixed(&self, n: i32) -> bool { self.nodes[n as usize].flags & NF_FIXED != 0 }
