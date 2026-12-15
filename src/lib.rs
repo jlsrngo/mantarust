@@ -41,6 +41,7 @@ pub mod noisefield;
 pub mod particle;
 pub mod pressure;
 pub mod secondaryparticles;
+pub mod surfaceturbulence;
 pub mod waveletturbulence;
 pub mod waves;
 pub mod ptsplugins;
