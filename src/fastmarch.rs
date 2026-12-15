@@ -184,6 +184,28 @@ impl<'a> FastMarch<'a> {
         }
     }
 
+    /// Read accessors for seeding loops in levelset reinit (levelset.cpp).
+    pub fn phi_at(&self, p: Vec3i) -> Real { *self.levelset.get_pos(p) }
+    pub fn fm_flag_at(&self, p: Vec3i) -> i32 { *self.fm_flags.get_pos(p) }
+    pub fn set_fm_flag(&mut self, p: Vec3i, v: i32) { self.fm_flags.set(p.x, p.y, p.z, v); }
+    /// Upstream isAtInterface<inward> (levelset.cpp helper).
+    pub fn is_at_interface(&self, inward: bool, p: Vec3i) -> bool {
+        const NB: [(i32, i32, i32); 6] = [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)];
+        let max = if self.levelset.is_3d() { 6 } else { 4 };
+        for nb in 0..max {
+            let (dx, dy, dz) = NB[nb];
+            let pn = Vec3i::new(p.x + dx, p.y + dy, p.z + dz);
+            if !self.fm_flags.is_in_bounds(pn) { continue; }
+            if self.fm_flag_at(pn) != FLAG_INITED { continue; }
+            let v = self.phi_at(pn);
+            if (inward && v >= 0.0) || (!inward && v < 0.0) { return true; }
+        }
+        false
+    }
+
+    /// Recover the borrowed grids (levelset reinit sequencing).
+    pub fn into_parts(self) -> (&'a mut RealGrid, &'a mut Grid<i32>) { (self.levelset, self.fm_flags) }
+
     /// Upstream performMarching().
     pub fn perform_marching(&mut self) -> Result<(), Error> {
         while let Some(ce) = self.heap.pop() {
