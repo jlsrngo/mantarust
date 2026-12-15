@@ -828,6 +828,309 @@ mod mac_tests {
         assert_eq!(back.data(), src.data());
     }
 }
+// ---------------------------------------------------------------------------
+// Part 5e: FlagGrid (upstream FlagGrid in grid.h/.cpp).
+// Deferred: updateFromLevelset (levelset step 10).
+// ---------------------------------------------------------------------------
+
+/// Upstream FlagGrid::CellType values.
+pub mod cell_type {
+    pub const TYPE_NONE: i32 = 0;
+    pub const TYPE_FLUID: i32 = 1;
+    pub const TYPE_OBSTACLE: i32 = 2;
+    pub const TYPE_EMPTY: i32 = 4;
+    pub const TYPE_INFLOW: i32 = 8;
+    pub const TYPE_OUTFLOW: i32 = 16;
+    pub const TYPE_OPEN: i32 = 32;
+    pub const TYPE_STICK: i32 = 64;
+    /// Internal, for fast marching.
+    pub const TYPE_RESERVED: i32 = 256;
+}
+use cell_type::*;
+
+/// Upstream PYTHON class FlagGrid : public Grid<int> (type TypeFlags|TypeInt).
+pub type FlagGrid = Grid<i32>;
+
+impl Grid<i32> {
+    /// Upstream FlagGrid(parent, dim=3, show) (type marker 34; the C++
+    /// dim argument is unused there — dimensionality comes from the solver).
+    pub fn flag_new(size: Vec3i, is_3d: bool) -> Self {
+        let mut g = Self::new(size, is_3d);
+        g.base_mut().set_type(TYPE_FLAGS_INT);
+        g
+    }
+    /// Upstream getAt(pos) (truncating cast).
+    pub fn get_at(&self, pos: Vec3) -> i32 { *self.get(pos.x as i32, pos.y as i32, pos.z as i32) }
+
+    pub fn is_obstacle_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_OBSTACLE != 0 }
+    pub fn is_obstacle(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_OBSTACLE != 0 }
+    pub fn is_obstacle_pos(&self, p: Vec3i) -> bool { self.is_obstacle(p.x, p.y, p.z) }
+    pub fn is_obstacle_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_OBSTACLE != 0 }
+    pub fn is_fluid_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_FLUID != 0 }
+    pub fn is_fluid(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_FLUID != 0 }
+    pub fn is_fluid_pos(&self, p: Vec3i) -> bool { self.is_fluid(p.x, p.y, p.z) }
+    pub fn is_fluid_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_FLUID != 0 }
+    pub fn is_inflow_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_INFLOW != 0 }
+    pub fn is_inflow(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_INFLOW != 0 }
+    pub fn is_inflow_pos(&self, p: Vec3i) -> bool { self.is_inflow(p.x, p.y, p.z) }
+    pub fn is_inflow_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_INFLOW != 0 }
+    pub fn is_empty_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_EMPTY != 0 }
+    pub fn is_empty_cell(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_EMPTY != 0 }
+    pub fn is_empty_pos(&self, p: Vec3i) -> bool { self.is_empty_cell(p.x, p.y, p.z) }
+    pub fn is_empty_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_EMPTY != 0 }
+    pub fn is_outflow_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_OUTFLOW != 0 }
+    pub fn is_outflow(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_OUTFLOW != 0 }
+    pub fn is_outflow_pos(&self, p: Vec3i) -> bool { self.is_outflow(p.x, p.y, p.z) }
+    pub fn is_outflow_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_OUTFLOW != 0 }
+    pub fn is_open_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_OPEN != 0 }
+    pub fn is_open(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_OPEN != 0 }
+    pub fn is_open_pos(&self, p: Vec3i) -> bool { self.is_open(p.x, p.y, p.z) }
+    pub fn is_open_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_OPEN != 0 }
+    pub fn is_stick_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_STICK != 0 }
+    pub fn is_stick(&self, i: i32, j: i32, k: i32) -> bool { *self.get(i, j, k) & TYPE_STICK != 0 }
+    pub fn is_stick_pos(&self, p: Vec3i) -> bool { self.is_stick(p.x, p.y, p.z) }
+    pub fn is_stick_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_STICK != 0 }
+
+    /// Upstream InitMinXWall(w, phiWalls): phi = min(i-w-0.5, phi).
+    pub fn init_min_x_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (i as Real - w as Real - 0.5).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+    /// Upstream InitMaxXWall: phi = min(sx-i-1.5-w, phi).
+    pub fn init_max_x_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        let sx = self.get_size_x();
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (sx as Real - i as Real - 1.5 - w as Real).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+    pub fn init_min_y_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (j as Real - w as Real - 0.5).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+    pub fn init_max_y_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        let sy = self.get_size_y();
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (sy as Real - j as Real - 1.5 - w as Real).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+    pub fn init_min_z_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (k as Real - w as Real - 0.5).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+    pub fn init_max_z_wall(&self, w: i32, phi: &mut Grid<Real>) {
+        let sz = self.get_size_z();
+        for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
+            let v = (sz as Real - k as Real - 1.5 - w as Real).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
+        }
+    }
+
+    /// Upstream initDomain(boundaryWidth, wall="xXyYzZ", open/inflow/outflow, phiWalls).
+    /// Per direction scan order upstream: open > inflow > outflow > wall.
+    pub fn init_domain(&mut self, w: i32, wall_in: &str, open_in: &str, inflow_in: &str, outflow_in: &str, phi_walls: Option<&mut Grid<Real>>) {
+        let pad = |s: &str| { let mut v: Vec<char> = s.chars().collect(); v.extend(std::iter::repeat(' ').take(6)); v };
+        let (wall, open, inflow, outflow) = (pad(wall_in), pad(open_in), pad(inflow_in), pad(outflow_in));
+        let mut types = [0i32; 6];
+        let mut set = [false; 6];
+        let mut phi = phi_walls;
+        if let Some(p) = phi.as_deref_mut() { p.set_const(1_000_000_000.0); }
+        let dirs: [(usize, char); 6] = [(0, 'x'), (1, 'X'), (2, 'y'), (3, 'Y'), (4, 'z'), (5, 'Z')];
+        for i in 0..6 {
+            for (d, c) in dirs.iter().copied() {
+                if d >= 4 && !self.is_3d() { continue; }
+                if set[d] { continue; }
+                if open[i] == c { types[d] = TYPE_OPEN; set[d] = true; }
+                else if inflow[i] == c { types[d] = TYPE_INFLOW; set[d] = true; }
+                else if outflow[i] == c { types[d] = TYPE_OUTFLOW; set[d] = true; }
+                else if wall[i] == c {
+                    types[d] = TYPE_OBSTACLE; set[d] = true;
+                    if let Some(p) = phi.as_deref_mut() {
+                        match d {
+                            0 => self.init_min_x_wall(w, p),
+                            1 => self.init_max_x_wall(w, p),
+                            2 => self.init_min_y_wall(w, p),
+                            3 => self.init_max_y_wall(w, p),
+                            4 => self.init_min_z_wall(w, p),
+                            _ => self.init_max_z_wall(w, p),
+                        }
+                    }
+                }
+            }
+        }
+        self.set_const(TYPE_EMPTY);
+        self.init_boundaries(w, &types);
+    }
+
+    /// Upstream initBoundaries(w, types[6]) (sequential overwrites x-,x+,y-,y+,z-,z+).
+    pub fn init_boundaries(&mut self, w: i32, types: &[i32; 6]) {
+        let (sx, sy, sz) = (self.get_size_x(), self.get_size_y(), self.get_size_z());
+        for (i, j, k) in kernel::for_ijk(sx, sy, sz, self.is_3d()) {
+            let idx = self.base.index(i, j, k) as usize;
+            if i <= w { self.data[idx] = types[0]; }
+            if i >= sx - 1 - w { self.data[idx] = types[1]; }
+            if j <= w { self.data[idx] = types[2]; }
+            if j >= sy - 1 - w { self.data[idx] = types[3]; }
+            if self.is_3d() {
+                if k <= w { self.data[idx] = types[4]; }
+                if k >= sz - 1 - w { self.data[idx] = types[5]; }
+            }
+        }
+    }
+
+    /// Upstream fillGrid(type=TypeFluid).
+    pub fn fill_grid(&mut self, ty: i32) {
+        for c in self.data.iter_mut() {
+            if *c & TYPE_OBSTACLE == 0 && *c & TYPE_INFLOW == 0 && *c & TYPE_OUTFLOW == 0 && *c & TYPE_OPEN == 0 {
+                *c = (*c & !(TYPE_EMPTY | TYPE_FLUID)) | ty;
+            }
+        }
+    }
+
+    /// Upstream countCells(flag, bnd=0, mask=NULL): counts cells with any
+    /// flag bit set; optional Real mask (1.0 where matched, else 0.0).
+    pub fn count_cells(&self, flag: i32, bnd: i32, mask: Option<&mut Grid<Real>>) -> i32 {
+        let mut cnt = 0i32;
+        let mut mask = mask;
+        for (i, j, k) in kernel::for_ijk(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d()) {
+            if let Some(m) = mask.as_deref_mut() { m.set(i, j, k, 0.0); }
+            if bnd > 0 && !self.is_in_bounds_bnd(Vec3i::new(i, j, k), bnd) { continue; }
+            if *self.get(i, j, k) & flag != 0 {
+                cnt += 1;
+                if let Some(m) = mask.as_deref_mut() { m.set(i, j, k, 1.0); }
+            }
+        }
+        cnt
+    }
+}
+
+/// Upstream isIsolatedFluidCell(idx, flags) (border cells walk out of
+/// bounds upstream; checked indexing panics here instead of C++ UB).
+pub fn is_isolated_fluid_cell(idx: IndexInt, flags: &FlagGrid) -> bool {
+    if !flags.is_fluid_idx(idx) { return false; }
+    if flags.is_fluid_idx(idx - flags.get_stride_x()) { return false; }
+    if flags.is_fluid_idx(idx + flags.get_stride_x()) { return false; }
+    if flags.is_fluid_idx(idx - flags.get_stride_y()) { return false; }
+    if flags.is_fluid_idx(idx + flags.get_stride_y()) { return false; }
+    if !flags.is_3d() { return true; }
+    if flags.is_fluid_idx(idx - flags.get_stride_z()) { return false; }
+    if flags.is_fluid_idx(idx + flags.get_stride_z()) { return false; }
+    true
+}
+
+/// Upstream markIsolatedFluidCell(flags, mark).
+pub fn mark_isolated_fluid_cell(flags: &mut FlagGrid, mark: i32) {
+    let n = flags.len();
+    for idx in 0..n as IndexInt {
+        if is_isolated_fluid_cell(idx, flags) { flags.data_mut()[idx as usize] = mark; }
+    }
+}
+
+/// Upstream getGridAvg(source, flags=NULL): mean over fluid cells if flags
+/// given, else all cells; -1 when there are no cells (upstream).
+pub fn get_grid_avg(source: &Grid<Real>, flags: Option<&FlagGrid>) -> Real {
+    let mut sum = 0f64;
+    let mut cells = 0f64;
+    match flags {
+        Some(f) => {
+            for (v, fl) in source.data().iter().zip(f.data().iter()) {
+                if *fl & TYPE_FLUID != 0 { sum += *v as f64; cells += 1.0; }
+            }
+        }
+        None => {
+            for v in source.data().iter() { sum += *v as f64; cells += 1.0; }
+        }
+    }
+    if cells > 0.0 { (sum / cells) as Real } else { -1.0 }
+}
+
+/// Upstream copyMACData(source, target, flags, flag, bnd) (grid.cpp).
+pub fn copy_mac_data(source: &Grid<Vec3>, target: &mut Grid<Vec3>, flags: &FlagGrid, flag: i32, bnd: i32) -> Result<(), Error> {
+    if source.get_size() != target.get_size() {
+        return Err(Error::new(format!("different grid resolutions {} vs {}", source.get_size(), target.get_size())));
+    }
+    for (i, j, k) in kernel::for_ijk_bnd(target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d(), bnd) {
+        if *flags.get(i, j, k) & flag != 0 {
+            let v = *source.get(i, j, k);
+            target.set(i, j, k, v);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+    #[test] fn predicates() {
+        let mut g = Grid::flag_new(Vec3i::new(3, 3, 3), true);
+        assert_eq!(g.get_grid_type(), 34);
+        g.set(1, 1, 1, TYPE_FLUID | TYPE_STICK);
+        g.set(0, 0, 0, TYPE_OBSTACLE);
+        assert!(g.is_fluid(1, 1, 1)); assert!(g.is_stick_pos(Vec3i::new(1, 1, 1))); assert!(g.is_fluid_at(Vec3::new(1.9, 1.0, 1.0)));
+        assert!(g.is_obstacle_idx(0)); assert!(!g.is_empty_cell(1, 1, 1));
+        assert_eq!(g.get_at(Vec3::new(1.9, 1.9, 1.9)), TYPE_FLUID | TYPE_STICK);
+    }
+    #[test] fn init_domain_walls_and_phi() {
+        let mut g = Grid::flag_new(Vec3i::new(5, 5, 5), true);
+        let mut phi = RealGrid::new(Vec3i::new(5, 5, 5), true);
+        g.init_domain(1, "xXyYzZ", "", "", "", Some(&mut phi));
+        assert!(g.is_obstacle(0, 2, 2)); assert!(g.is_obstacle(4, 2, 2)); assert!(g.is_obstacle(2, 2, 4));
+        assert!(g.is_obstacle(2, 2, 3)); // 3 >= 5-1-1 -> z-max boundary
+        assert!(!g.is_obstacle(2, 2, 2));
+        assert!((phi[(2, 2, 2)] - 0.5).abs() < 1e-6, "{}", phi[(2, 2, 2)]);
+        let mut g2 = Grid::flag_new(Vec3i::new(5, 5, 5), true);
+        g2.init_domain(0, "XyYzZ", "x", "", "", None);
+        assert!(g2.is_open(0, 2, 2)); assert!(g2.is_obstacle(4, 2, 2)); assert!(g2.is_empty_cell(2, 2, 2));
+    }
+    #[test] fn fill_and_count() {
+        let mut g = Grid::flag_new(Vec3i::new(4, 4, 4), true);
+        g.set_const(TYPE_EMPTY);
+        g.set(0, 0, 0, TYPE_OBSTACLE);
+        g.set(1, 0, 0, TYPE_INFLOW);
+        g.fill_grid(TYPE_FLUID);
+        assert_eq!(g[(0, 0, 0)], TYPE_OBSTACLE);
+        assert_eq!(g[(1, 0, 0)], TYPE_INFLOW);
+        assert_eq!(g[(2, 2, 2)], TYPE_FLUID);
+        let mut mask = RealGrid::new(Vec3i::new(4, 4, 4), true);
+        let n = g.count_cells(TYPE_FLUID, 0, Some(&mut mask));
+        assert_eq!(n, 62);
+        assert_eq!(mask[(2, 2, 2)], 1.0); assert_eq!(mask[(0, 0, 0)], 0.0);
+        let n1 = g.count_cells(TYPE_FLUID, 1, None);
+        assert_eq!(n1, 8);
+    }
+    #[test] fn isolated_and_avg() {
+        let mut g = Grid::flag_new(Vec3i::new(5, 5, 5), true);
+        g.set_const(TYPE_EMPTY);
+        let c = g.base.index(2, 2, 2);
+        g.data_mut()[c as usize] = TYPE_FLUID;
+        assert!(is_isolated_fluid_cell(c, &g));
+        let c2 = g.base.index(3, 2, 2); g.data_mut()[c2 as usize] = TYPE_FLUID;
+        assert!(!is_isolated_fluid_cell(c, &g));
+        let mut src = RealGrid::new(Vec3i::new(5, 5, 5), true);
+        src.set_const(4.0);
+        assert_eq!(get_grid_avg(&src, None), 4.0);
+        assert_eq!(get_grid_avg(&src, Some(&g)), 4.0);
+        let none = Grid::flag_new(Vec3i::new(5, 5, 5), true);
+        assert_eq!(get_grid_avg(&src, Some(&none)), -1.0);
+        let mut m = Grid::flag_new(Vec3i::new(5, 5, 5), true);
+        m.set_const(TYPE_EMPTY); m.data_mut()[c as usize] = TYPE_FLUID;
+        mark_isolated_fluid_cell(&mut m, 77);
+        assert_eq!(m.data()[c as usize], 77);
+    }
+    #[test] fn copy_mac_data_filter() {
+        let mut flags = Grid::flag_new(Vec3i::new(3, 3, 3), true);
+        flags.set_const(0); flags.set(1, 1, 1, TYPE_FLUID);
+        let mut src2 = Grid::mac_new(Vec3i::new(3, 3, 3), true);
+        src2.set_const(Vec3::new(5.0, 5.0, 5.0));
+        let mut tgt = Grid::mac_new(Vec3i::new(3, 3, 3), true);
+        copy_mac_data(&src2, &mut tgt, &flags, TYPE_FLUID, 0).unwrap();
+        assert_eq!(tgt[(1, 1, 1)], Vec3::new(5.0, 5.0, 5.0));
+        assert_eq!(tgt[(0, 0, 0)], Vec3::ZERO);
+        let bad = Grid::mac_new(Vec3i::new(2, 2, 2), true);
+        assert!(copy_mac_data(&bad, &mut tgt, &flags, TYPE_FLUID, 0).is_err());
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
