@@ -9,6 +9,7 @@
 
 pub mod commonkernels;
 pub mod conjugategrad;
+pub mod fastmarch;
 pub mod general;
 pub mod grid;
 pub mod grid4d;
