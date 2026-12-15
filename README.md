@@ -24,7 +24,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 9 | `source/fastmarch.h/.cpp` | `src/fastmarch.rs` | ✅ |
 | 10 | `source/levelset.h/.cpp` | `src/levelset.rs` | ✅ (createMesh deferred to mesh step) |
 | 11 | `source/multigrid.h/.cpp` | `src/multigrid.rs` | ✅ |
-| 12 | `source/fluidsolver.h/.cpp` | `src/fluidsolver.rs` | ⬜ |
+| 12 | `source/fluidsolver.h/.cpp` | `src/fluidsolver.rs` | ✅ (create() deferred to pwrapper) |
 | 13 | `source/shapes.h/.cpp` | `src/shapes.rs` | ⬜ |
 | 14 | `source/mesh.h/.cpp`, `edgecollapse.*` | `src/mesh.rs` | ⬜ |
 | 15 | `source/particle.h/.cpp` | `src/particle.rs` | ⬜ |
