@@ -213,7 +213,150 @@ impl Grid<i32> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// LevelsetGrid::createMesh (upstream levelset.cpp marching cubes).
+// ---------------------------------------------------------------------------
+
+use crate::general::Error;
+use crate::mcubes::{MC_EDGE_TABLE, MC_EDGES, MC_TRI_TABLE, CUBIE_OFFSET_X, CUBIE_OFFSET_Y, CUBIE_OFFSET_Z};
+use crate::mesh::{Mesh, Node, Triangle};
+use crate::vectorbase::{get_normalized, Vec3};
+
+/// Upstream getGradient (grid.h inline helper; clamped central differences).
+pub fn get_gradient(data: &RealGrid, i0: i32, j0: i32, k0: i32) -> Vec3 {
+    let mut i = i0.min(data.get_size_x() - 2).max(1);
+    let mut j = j0.min(data.get_size_y() - 2).max(1);
+    let mut k = k0;
+    let mut v = Vec3::new(data.get(i + 1, j, k) - data.get(i - 1, j, k), data.get(i, j + 1, k) - data.get(i, j - 1, k), 0.0);
+    if data.is_3d() {
+        if k > data.get_size_z() - 2 { k = data.get_size_z() - 2; }
+        if k < 1 { k = 1; }
+        v.z = data.get(i, j, k + 1) - data.get(i, j, k - 1);
+    }
+    let _ = (&mut i, &mut j);
+    v
+}
+
+/// Upstream LevelsetGrid::createMesh(mesh).
+pub fn create_mesh(phi: &RealGrid, mesh: &mut Mesh) -> Result<(), Error> {
+    if !phi.is_3d() {
+        return Err(Error::new("Only 3D grids supported so far"));
+    }
+    mesh.clear();
+    let invalid_time = invalid_time_value();
+    let iso_value = 1e-4f32;
+    let size = phi.get_size();
+    let mut edge_vx = Grid::<i32>::new(size, true);
+    let mut edge_vy = Grid::<i32>::new(size, true);
+    let mut edge_vz = Grid::<i32>::new(size, true);
+    for k in 0..size.z - 1 {
+        for j in 0..size.y - 1 {
+            for i in 0..size.x - 1 {
+                let mut values = [
+                    *phi.get(i, j, k), *phi.get(i + 1, j, k), *phi.get(i + 1, j + 1, k), *phi.get(i, j + 1, k),
+                    *phi.get(i, j, k + 1), *phi.get(i + 1, j, k + 1), *phi.get(i + 1, j + 1, k + 1), *phi.get(i, j + 1, k + 1),
+                ];
+                let mut skip = false;
+                let mut cube_idx = 0i32;
+                for l in 0..8 {
+                    values[l] *= -1.0;
+                    if -values[l] <= invalid_time { skip = true; }
+                    if values[l] < iso_value { cube_idx |= 1 << l; }
+                }
+                if skip || MC_EDGE_TABLE[cube_idx as usize] == 0 { continue; }
+                // edge-vertex lookup grids, in upstream order
+                let evert_pos: [(i32, i32, i32); 12] = [
+                    (i, j, k), (i + 1, j, k), (i, j + 1, k), (i, j, k),
+                    (i, j, k + 1), (i + 1, j, k + 1), (i, j + 1, k + 1), (i, j, k + 1),
+                    (i, j, k), (i + 1, j, k), (i + 1, j + 1, k), (i, j + 1, k),
+                ];
+                let evert_kind = [0, 1, 0, 1, 0, 1, 0, 1, 2, 2, 2, 2]; // 0=VX 1=VY 2=VZ
+                let pos = [
+                    Vec3::new(i as Real, j as Real, k as Real), Vec3::new(i as Real + 1.0, j as Real, k as Real),
+                    Vec3::new(i as Real + 1.0, j as Real + 1.0, k as Real), Vec3::new(i as Real, j as Real + 1.0, k as Real),
+                    Vec3::new(i as Real, j as Real, k as Real + 1.0), Vec3::new(i as Real + 1.0, j as Real, k as Real + 1.0),
+                    Vec3::new(i as Real + 1.0, j as Real + 1.0, k as Real + 1.0), Vec3::new(i as Real, j as Real + 1.0, k as Real + 1.0),
+                ];
+                let mut tri_indices = [0i32; 12];
+                for e in 0..12 {
+                    if MC_EDGE_TABLE[cube_idx as usize] & (1 << e) != 0 {
+                        let (ex, ey, ez) = evert_pos[e];
+                        let existing = match evert_kind[e] {
+                            0 => *edge_vx.get(ex, ey, ez),
+                            1 => *edge_vy.get(ex, ey, ez),
+                            _ => *edge_vz.get(ex, ey, ez),
+                        };
+                        if existing == 0 {
+                            let e1 = MC_EDGES[e][0] as usize;
+                            let e2 = MC_EDGES[e][1] as usize;
+                            let (p1, p2) = (pos[e1], pos[e2]);
+                            let mu = (iso_value - values[e1]) / (values[e2] - values[e1]);
+                            let mut node = Node::new(p1 + (p2 - p1) * mu + Vec3::new(0.5, 0.5, 0.5));
+                            node.normal = get_normalized(
+                                get_gradient(phi, i + CUBIE_OFFSET_X[e1], j + CUBIE_OFFSET_Y[e1], k + CUBIE_OFFSET_Z[e1]) * (1.0 - mu)
+                                    + get_gradient(phi, i + CUBIE_OFFSET_X[e2], j + CUBIE_OFFSET_Y[e2], k + CUBIE_OFFSET_Z[e2]) * mu);
+                            tri_indices[e] = mesh.add_node(node) + 1;
+                            match evert_kind[e] {
+                                0 => edge_vx.set(ex, ey, ez, tri_indices[e]),
+                                1 => edge_vy.set(ex, ey, ez, tri_indices[e]),
+                                _ => edge_vz.set(ex, ey, ez, tri_indices[e]),
+                            }
+                        } else {
+                            tri_indices[e] = existing;
+                        }
+                    }
+                }
+                let mut e = 0usize;
+                while MC_TRI_TABLE[cube_idx as usize][e] != -1 {
+                    let (a, b, c) = (MC_TRI_TABLE[cube_idx as usize][e], MC_TRI_TABLE[cube_idx as usize][e + 1], MC_TRI_TABLE[cube_idx as usize][e + 2]);
+                    mesh.add_tri(Triangle::new(tri_indices[a as usize] - 1, tri_indices[b as usize] - 1, tri_indices[c as usize] - 1));
+                    e += 3;
+                }
+            }
+        }
+    }
+    mesh.update_data_fields();
+    Ok(())
+}
+
 #[cfg(test)]
+mod create_mesh_tests {
+    use super::*;
+    #[test] fn sphere_isosurface() {
+        let size = Vec3i::new(9, 9, 9);
+        let mut phi = levelset_new(size, true);
+        for k in 0..9 { for j in 0..9 { for i in 0..9 {
+            let p = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5) - Vec3::new(4.5, 4.5, 4.5);
+            phi.set(i, j, k, crate::vectorbase::norm(p) - 2.0);
+        } } }
+        let mut m = Mesh::new();
+        create_mesh(&phi, &mut m).unwrap();
+        assert!(m.num_nodes() > 20, "nodes {}", m.num_nodes());
+        assert!(m.num_tris() > 20, "tris {}", m.num_tris());
+        for n in &m.nodes {
+            let d = (n.pos - Vec3::new(4.5, 4.5, 4.5)).length();
+            assert!(d > 1.0 && d < 3.2, "node dist {d} at {:?}", n.pos);
+            assert!(n.normal.is_valid());
+        }
+        for t in &m.tris {
+            for c in t.c.iter() { assert!(*c >= 0 && *c < m.num_nodes()); }
+        }
+        let (vol, _) = m.compute_center_of_mass();
+        assert!(vol.abs() > 10.0 && vol.abs() < 45.0, "vol {vol} (sphere r=2: ~33.5)");
+    }
+    #[test] fn plane_and_2d_error() {
+        let size = Vec3i::new(7, 7, 7);
+        let mut phi = levelset_new(size, true);
+        for k in 0..7 { for j in 0..7 { for i in 0..7 { phi.set(i, j, k, i as Real - 3.0); } } }
+        let mut m = Mesh::new();
+        create_mesh(&phi, &mut m).unwrap();
+        assert!(m.num_tris() > 10);
+        let mut phi2 = levelset_new(Vec3i::new(7, 7, 1), false);
+        assert!(create_mesh(&phi2, &mut m).is_err());
+    }
+}
+trait LenChk2 { fn length(&self) -> Real; }
+impl LenChk2 for Vec3 { fn length(&self) -> Real { crate::vectorbase::norm(*self) } }#[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn basics() {
