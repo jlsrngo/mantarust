@@ -10,6 +10,7 @@
 pub mod commonkernels;
 pub mod general;
 pub mod grid;
+pub mod grid4d;
 pub mod interpol;
 pub mod kernel;
 pub mod timing;

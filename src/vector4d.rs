@@ -163,6 +163,12 @@ pub fn interpol4d<T: InterpCell>(data: &[T], size: Vec4i, sz_stride: i64, st_str
     plane(0).mul_real(g0).add_cell(plane(st_stride).mul_real(g1))
 }
 
+impl InterpCell for Vec4 {
+    fn mul_real(self, r: Real) -> Self { self * r }
+    fn add_cell(self, o: Self) -> Self { self + o }
+}
+impl crate::interpol::CubicCell for Vec4 { fn sub_cell(self, o: Self) -> Self { self - o } }
+
 #[cfg(test)]
 mod tests {
     use super::*;

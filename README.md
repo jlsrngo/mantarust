@@ -19,7 +19,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 4 | `source/kernel.h/.cpp` | `src/kernel.rs` | ✅ |
 | 5 | `source/grid.h/.cpp` | `src/grid.rs` | partial (5a-5e; I/O + printGrid deferred) |
 | 6 | `source/commonkernels.h` | `src/commonkernels.rs` | ✅ |
-| 7 | `source/grid4d.h/.cpp` | `src/grid4d.rs` | ⬜ |
+| 7 | `source/grid4d.h/.cpp` | `src/grid4d.rs` | ✅ (I/O deferred) |
 | 8 | `source/conjugategrad.h/.cpp` | `src/conjugategrad.rs` | ⬜ |
 | 9 | `source/fastmarch.h/.cpp` | `src/fastmarch.rs` | ⬜ |
 | 10 | `source/levelset.h/.cpp` | `src/levelset.rs` | ⬜ |
