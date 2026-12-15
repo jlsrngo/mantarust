@@ -8,6 +8,7 @@
 //! License: Apache-2.0 (same as upstream), see `LICENSE`.
 
 pub mod general;
+pub mod grid;
 pub mod kernel;
 pub mod timing;
 pub mod vectorbase;
