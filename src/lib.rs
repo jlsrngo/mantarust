@@ -38,6 +38,7 @@ pub mod noisefield;
 pub mod particle;
 pub mod pressure;
 pub mod secondaryparticles;
+pub mod waveletturbulence;
 pub mod ptsplugins;
 pub mod quaternion;
 pub mod rcmatrix;
