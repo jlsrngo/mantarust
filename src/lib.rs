@@ -13,5 +13,7 @@ pub mod grid;
 pub mod interpol;
 pub mod kernel;
 pub mod timing;
+pub mod vector4d;
 pub mod vectorbase;
+pub use vector4d::{Vec4, Vec4i, Vector4D};
 pub use vectorbase::{Real, Vec3, Vec3i, Vector3D};
