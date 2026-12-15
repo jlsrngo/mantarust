@@ -16,6 +16,7 @@ pub mod advection;
 pub mod apic;
 pub mod extforces;
 pub mod fire;
+pub mod fluidguiding;
 pub mod flip;
 pub mod general;
 pub mod implicitdensityprojection;
