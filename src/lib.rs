@@ -9,6 +9,7 @@
 
 pub mod general;
 pub mod grid;
+pub mod interpol;
 pub mod kernel;
 pub mod timing;
 pub mod vectorbase;
