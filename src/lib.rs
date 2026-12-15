@@ -17,6 +17,7 @@ pub mod grid4d;
 pub mod interpol;
 pub mod kernel;
 pub mod levelset;
+pub mod shapes;
 pub mod multigrid;
 pub mod timing;
 pub mod vector4d;

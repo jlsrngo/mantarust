@@ -25,7 +25,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 10 | `source/levelset.h/.cpp` | `src/levelset.rs` | ✅ (createMesh deferred to mesh step) |
 | 11 | `source/multigrid.h/.cpp` | `src/multigrid.rs` | ✅ |
 | 12 | `source/fluidsolver.h/.cpp` | `src/fluidsolver.rs` | ✅ (create() deferred to pwrapper) |
-| 13 | `source/shapes.h/.cpp` | `src/shapes.rs` | ⬜ |
+| 13 | `source/shapes.h/.cpp` | `src/shapes.rs` | ✅ (generateMesh/collideMesh at mesh step) |
 | 14 | `source/mesh.h/.cpp`, `edgecollapse.*` | `src/mesh.rs` | ⬜ |
 | 15 | `source/particle.h/.cpp` | `src/particle.rs` | ⬜ |
 | 16 | `turbulencepart.*`, `vortexpart.*`, `vortexsheet.*`, `movingobs.*`, `noisefield.*` | `src/*.rs` | ⬜ |
