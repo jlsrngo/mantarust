@@ -31,6 +31,7 @@ pub mod movingobs;
 pub mod multigrid;
 pub mod noisefield;
 pub mod particle;
+pub mod pressure;
 pub mod quaternion;
 pub mod rcmatrix;
 pub mod turbulencepart;

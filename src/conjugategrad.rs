@@ -270,6 +270,7 @@ impl GridCg {
     pub fn get_accuracy(&self) -> Real { self.accuracy }
     pub fn dst(&self) -> &RealGrid { &self.dst }
     pub fn into_dst(self) -> RealGrid { self.dst }
+    pub fn take_mg(&mut self) -> Option<Box<dyn MgPrecondition>> { self.mg.take() }
     pub fn set_rhs(&mut self, rhs: &RealGrid) { self.rhs.copy_from(rhs, true).unwrap(); }
 
     /// Upstream setICPreconditioner (2D: warning once, preconditioner disabled).
