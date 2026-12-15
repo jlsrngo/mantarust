@@ -138,7 +138,7 @@ pub fn calc_grid_size_factor(s1: Vec3i, s2: Vec3i) -> Vec3 {
 // grid operators/norms/boundaries/permute (5c), MACGrid (5d), FlagGrid (5e).
 // ---------------------------------------------------------------------------
 
-use std::ops::{Add, AddAssign, Deref, DerefMut, Index, IndexMut, Mul, MulAssign, Sub, SubAssign};
+use std::ops::{AddAssign, Deref, DerefMut, Index, IndexMut, Mul, MulAssign, SubAssign};
 
 /// Upstream typeList<T>() helper: grid type marker per cell type.
 pub trait GridCellType { const GRID_TYPE: i32; }
@@ -308,6 +308,294 @@ mod grid_storage_tests {
         let g = Grid::<Real>::from_vec(Vec3i::new(2, 1, 1), false, vec![1.0, 2.0]);
         assert_eq!(g.get_grid_type(), 0);
         assert_eq!(*g.get(1, 0, 0), 2.0);
+    }
+}
+// ---------------------------------------------------------------------------
+// Part 5c: Grid<T> compound ops, reductions, boundaries, permute
+// (upstream grid.h tail operators + grid.cpp kernels/methods).
+// Deferred: MACGrid (5d), FlagGrid incl. countCells/getGridAvg (5e),
+// getComponent/setComponent + MAC/levelset copies (with MAC/levelset),
+// printGrid / I/O (later steps).
+// ---------------------------------------------------------------------------
+
+use crate::general::SafeDivide;
+use crate::kernel;
+use crate::vectorbase::{clamp_vec3, norm as vec_norm, norm_square};
+
+/// Upstream stomp(T): cell below threshold -> 0 (componentwise for Vec3).
+pub trait StompCell: Sized + Default + Clone { fn stomp(&mut self, th: &Self); }
+impl StompCell for Real { fn stomp(&mut self, th: &Self) { if *self < *th { *self = 0.0; } } }
+impl StompCell for i32 { fn stomp(&mut self, th: &Self) { if *self < *th { *self = 0; } } }
+impl StompCell for Vec3 { fn stomp(&mut self, th: &Self) { if self.x < th.x { self.x = 0.0; } if self.y < th.y { self.y = 0.0; } if self.z < th.z { self.z = 0.0; } } }
+
+/// Per-cell norms for L1/L2 (upstream norm/normSquare compat overloads).
+pub trait GridNormCell: Clone { fn l1_part(&self) -> f64; fn l2_part(&self) -> f64; }
+impl GridNormCell for Real { fn l1_part(&self) -> f64 { (*self as f64).abs() } fn l2_part(&self) -> f64 { let v = *self as f64; v * v } }
+impl GridNormCell for i32 { fn l1_part(&self) -> f64 { (*self as f64).abs() } fn l2_part(&self) -> f64 { let v = *self as f64; v * v } }
+impl GridNormCell for Vec3 { fn l1_part(&self) -> f64 { vec_norm(*self) as f64 } fn l2_part(&self) -> f64 { norm_square(*self) as f64 } }
+
+impl<T: Clone + SafeDivide> Grid<T> {
+    /// Upstream safeDivide(a): cellwise safeDivide (b!=0 ? a/b : a).
+    pub fn safe_divide(&mut self, a: &Grid<T>) {
+        assert_eq!(a.len(), self.len(), "Grid::safeDivide size mismatch");
+        for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = (*c).safe_divide(*o); }
+    }
+}
+impl<T: StompCell> Grid<T> {
+    /// Upstream stomp(threshold) (knGridStomp).
+    pub fn stomp(&mut self, th: &T) { for c in self.data.iter_mut() { c.stomp(th); } }
+}
+impl<T: GridNormCell + Clone> Grid<T> {
+    /// Upstream getL1(bnd=0) over FOR_IJKT_BND cells.
+    pub fn get_l1(&self, bnd: i32) -> Real {
+        let mut accu = 0f64;
+        for (i, j, k) in kernel::for_ijk_bnd(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d(), bnd) {
+            accu += self.get(i, j, k).l1_part();
+        }
+        accu as Real
+    }
+    /// Upstream getL2(bnd=0) (sqrt of summed normSquare).
+    pub fn get_l2(&self, bnd: i32) -> Real {
+        let mut accu = 0f64;
+        for (i, j, k) in kernel::for_ijk_bnd(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d(), bnd) {
+            accu += self.get(i, j, k).l2_part();
+        }
+        accu.sqrt() as Real
+    }
+}
+impl<T: Clone> Grid<T> {
+    /// Upstream setBound(value, boundaryWidth=1) Dirichlet (knSetBoundary).
+    pub fn set_bound(&mut self, value: T, w: i32) {
+        let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
+        for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
+            let bnd = i <= w || i >= sx - 1 - w || j <= w || j >= sy - 1 - w || (is3 && (k <= w || k >= sz - 1 - w));
+            if bnd { self.set(i, j, k, value.clone()); }
+        }
+    }
+    /// Upstream setBoundNeumann(boundaryWidth=1) (knSetBoundaryNeumann),
+    /// sequential in the same ascending i/j/k order as the C++ kernel.
+    pub fn set_bound_neumann(&mut self, w: i32) {
+        let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
+        for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
+            let (mut si, mut sj, mut sk, mut set) = (i, j, k, false);
+            if i <= w { si = w + 1; set = true; }
+            if i >= sx - 1 - w { si = sx - 1 - w - 1; set = true; }
+            if j <= w { sj = w + 1; set = true; }
+            if j >= sy - 1 - w { sj = sy - 1 - w - 1; set = true; }
+            if is3 {
+                if k <= w { sk = w + 1; set = true; }
+                if k >= sz - 1 - w { sk = sz - 1 - w - 1; set = true; }
+            }
+            if set { let v = self.get(si, sj, sk).clone(); self.set(i, j, k, v); }
+        }
+    }
+    fn axes_valid(a0: i32, a1: i32, a2: i32) -> bool {
+        !(a0 == a1 || a0 == a2 || a1 == a2 || a0 > 2 || a1 > 2 || a2 > 2 || a0 < 0 || a1 < 0 || a2 < 0)
+    }
+    fn permute_into(&self, out: &mut Grid<T>, a0: i32, a1: i32, a2: i32) {
+        let pick = |axis: i32, i: i32, j: i32, k: i32| match axis { 0 => i, 1 => j, _ => k };
+        for (i, j, k) in kernel::for_ijk(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d()) {
+            let v = self.get(i, j, k).clone();
+            out.set(pick(a0, i, j, k), pick(a1, i, j, k), pick(a2, i, j, k), v);
+        }
+    }
+    /// Upstream permuteAxes(a0,a1,a2): invalid axes silently no-op upstream
+    /// (kept); non-cubic grid -> Err (upstream assertMsg "Grid must be cubic!").
+    pub fn permute_axes(&mut self, a0: i32, a1: i32, a2: i32) -> Result<(), Error> {
+        if !Self::axes_valid(a0, a1, a2) { return Ok(()); }
+        let s = self.get_size();
+        let cubic = if self.is_3d() { s.x == s.y && s.y == s.z } else { s.x == s.y };
+        if !cubic { return Err(Error::new("Grid must be cubic!")); }
+        let mut tmp = self.clone();
+        self.permute_into(&mut tmp, a0, a1, a2);
+        std::mem::swap(&mut self.data, &mut tmp.data);
+        Ok(())
+    }
+    /// Upstream permuteAxesCopyToGrid(a0,a1,a2,out).
+    pub fn permute_axes_copy_to_grid(&self, a0: i32, a1: i32, a2: i32, out: &mut Grid<T>) -> Result<(), Error> {
+        if !Self::axes_valid(a0, a1, a2) { return Ok(()); }
+        if self.get_grid_type() != out.get_grid_type() {
+            return Err(Error::new("Grids must have same data type!"));
+        }
+        let (s, st) = (self.get_size(), out.get_size());
+        let comp = |v: Vec3i, ax: i32| match ax { 0 => v.x, 1 => v.y, _ => v.z };
+        if !(comp(st, a0) == s.x && comp(st, a1) == s.y && comp(st, a2) == s.z) {
+            return Err(Error::new("Permuted grids must have the same dimensions!"));
+        }
+        self.permute_into(out, a0, a1, a2);
+        Ok(())
+    }
+}
+
+impl Grid<Real> {
+    /// Upstream Grid<Real>::clamp(min,max).
+    pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = crate::general::clamp(*c, min, max); } }
+    /// Upstream join (knJoinReal).
+    pub fn join(&mut self, a: &Grid<Real>, keep_max: bool) {
+        assert_eq!(a.len(), self.len(), "join size mismatch");
+        for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = if keep_max { (*c).max(*o) } else { (*c).min(*o) }; }
+    }
+    /// Upstream getMax/getMin/getMaxAbs (Comp kernels; empty = +/-Real::MAX).
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
+    pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
+}
+impl Grid<i32> {
+    /// Upstream Grid<int>::clamp (T(min), T(max) truncation).
+    pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = crate::general::clamp(*c, min as i32, max as i32); } }
+    /// Upstream join (knJoinInt).
+    pub fn join(&mut self, a: &Grid<i32>, keep_max: bool) {
+        assert_eq!(a.len(), self.len(), "join size mismatch");
+        for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = if keep_max { (*c).max(*o) } else { (*c).min(*o) }; }
+    }
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(i32::MIN, i32::max) as Real }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(i32::MAX, i32::min) as Real }
+    pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
+}
+impl Grid<Vec3> {
+    /// Upstream Grid<Vec3>::clamp (componentwise via splat T(min)/T(max)).
+    pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = clamp_vec3(*c, Vec3::splat(min), Vec3::splat(max)); } }
+    /// Upstream join (knJoinVec) — faithful: the C++ kernel assigns the
+    /// winning normSquare (a Real) to the Vec3 cell, i.e. splat. Upstream bug.
+    pub fn join(&mut self, a: &Grid<Vec3>, keep_max: bool) {
+        assert_eq!(a.len(), self.len(), "join size mismatch");
+        for (c, o) in self.data.iter_mut().zip(a.data.iter()) {
+            let (a1, b1) = (norm_square(*c), norm_square(*o));
+            *c = Vec3::splat(if keep_max { a1.max(b1) } else { a1.min(b1) });
+        }
+    }
+    /// Upstream getMax: sqrt(max normSquare).
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-f32::MAX, f32::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(f32::MAX, f32::min).sqrt() }
+    pub fn get_max_abs(&self) -> Real { self.get_max() }
+}
+
+/// Upstream gridMaxDiff (max |a-b| over all cells).
+pub fn grid_max_diff(g1: &Grid<Real>, g2: &Grid<Real>) -> Real {
+    let mut m = 0f64;
+    for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
+        m = m.max((*g1.get(i, j, k) - *g2.get(i, j, k)).abs() as f64);
+    }
+    m as Real
+}
+/// Upstream gridMaxDiffInt.
+pub fn grid_max_diff_int(g1: &Grid<i32>, g2: &Grid<i32>) -> Real {
+    let mut m = 0f64;
+    for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
+        m = m.max((*g1.get(i, j, k) as f64 - *g2.get(i, j, k) as f64).abs());
+    }
+    m as Real
+}
+/// Upstream gridMaxDiffVec3 (per-cell sum of |component diffs|, then max).
+pub fn grid_max_diff_vec3(g1: &Grid<Vec3>, g2: &Grid<Vec3>) -> Real {
+    let mut m = 0f64;
+    for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
+        let (a, b) = (g1.get(i, j, k), g2.get(i, j, k));
+        let d = (a.x as f64 - b.x as f64).abs() + (a.y as f64 - b.y as f64).abs() + (a.z as f64 - b.z as f64).abs();
+        m = m.max(d);
+    }
+    m as Real
+}
+
+// Compound assignment operators (upstream grid.h operator+=/-=/...= ).
+// Deviation: scalar /= divides directly (upstream multiplies by 1/a,
+// which for int scalars truncates to 0 — not reproduced).
+impl<T: Clone + AddAssign<T>> std::ops::AddAssign<Grid<T>> for Grid<T> { fn add_assign(&mut self, o: Grid<T>) { self.add(&o); } }
+impl<T: Clone + SubAssign<T>> std::ops::SubAssign<Grid<T>> for Grid<T> { fn sub_assign(&mut self, o: Grid<T>) { self.sub(&o); } }
+impl<T: Clone + MulAssign<T>> std::ops::MulAssign<Grid<T>> for Grid<T> { fn mul_assign(&mut self, o: Grid<T>) { self.mult(&o); } }
+impl<T: Clone> std::ops::DivAssign<Grid<T>> for Grid<T> where T: std::ops::DivAssign<T> {
+    fn div_assign(&mut self, o: Grid<T>) { assert_eq!(o.len(), self.len()); for (c, x) in self.data.iter_mut().zip(o.data.iter()) { *c /= x.clone(); } }
+}
+macro_rules! grid_scalar_assign {
+    ($T:ty, $S:ty) => {
+        impl std::ops::AddAssign<$S> for Grid<$T> where $T: std::ops::AddAssign<$S> { fn add_assign(&mut self, s: $S) { for c in self.data.iter_mut() { *c += s; } } }
+        impl std::ops::SubAssign<$S> for Grid<$T> where $T: std::ops::SubAssign<$S> { fn sub_assign(&mut self, s: $S) { for c in self.data.iter_mut() { *c -= s; } } }
+        impl std::ops::MulAssign<$S> for Grid<$T> where $T: std::ops::MulAssign<$S> { fn mul_assign(&mut self, s: $S) { for c in self.data.iter_mut() { *c *= s; } } }
+        impl std::ops::DivAssign<$S> for Grid<$T> where $T: std::ops::DivAssign<$S> { fn div_assign(&mut self, s: $S) { for c in self.data.iter_mut() { *c /= s; } } }
+    };
+}
+grid_scalar_assign!(Real, Real);
+grid_scalar_assign!(i32, i32);
+grid_scalar_assign!(Vec3, Real);
+
+#[cfg(test)]
+mod grid_ops_tests {
+    use super::*;
+    #[test] fn safe_clamp_stomp() {
+        let mut g = RealGrid::new(Vec3i::new(3, 1, 1), false);
+        g.set_const(6.0);
+        let mut d = RealGrid::new(Vec3i::new(3, 1, 1), false); d.set_const(2.0); d.set(2, 0, 0, 0.0);
+        g.safe_divide(&d); assert_eq!(g.data(), &[3.0, 3.0, 6.0][..]);
+        g.clamp(0.0, 4.0); assert_eq!(g.data(), &[3.0, 3.0, 4.0][..]);
+        g.stomp(&3.5); assert_eq!(g.data(), &[0.0, 0.0, 4.0][..]);
+        let mut v = VecGrid::new(Vec3i::new(2, 1, 1), false);
+        v.set(0, 0, 0, Vec3::new(-1.0, 5.0, 1.0)); v.set(1, 0, 0, Vec3::new(2.0, 2.0, 2.0));
+        v.clamp(0.0, 4.0); assert_eq!(v[0], Vec3::new(0.0, 4.0, 1.0));
+        v.stomp(&Vec3::new(0.5, 6.0, 1.5)); assert_eq!(v[0], Vec3::new(0.0, 0.0, 0.0)); assert_eq!(v[1], Vec3::new(2.0, 0.0, 2.0));
+    }
+    #[test] fn join_and_reductions() {
+        let mut a = RealGrid::new(Vec3i::new(2, 1, 1), false); a.data_mut().clone_from_slice(&[1.0, 9.0]);
+        let mut b = RealGrid::new(Vec3i::new(2, 1, 1), false); b.data_mut().clone_from_slice(&[5.0, 2.0]);
+        a.join(&b, true); assert_eq!(a.data(), &[5.0, 9.0][..]);
+        a.join(&b, false); assert_eq!(a.data(), &[5.0, 2.0][..]);
+        assert_eq!(a.get_max(), 5.0); assert_eq!(a.get_min(), 2.0); assert_eq!(a.get_max_abs(), 5.0);
+        let mut va = VecGrid::new(Vec3i::new(2, 1, 1), false);
+        va.set(0, 0, 0, Vec3::new(3.0, 4.0, 0.0)); va.set(1, 0, 0, Vec3::new(1.0, 0.0, 0.0));
+        let vb = va.clone(); va.join(&vb, true);
+        assert_eq!(va[0], Vec3::splat(25.0)); // upstream knJoinVec splat bug, faithful
+        let mut vv = VecGrid::new(Vec3i::new(2, 1, 1), false);
+        vv.set(0, 0, 0, Vec3::new(3.0, 4.0, 0.0)); vv.set(1, 0, 0, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(vv.get_max(), 5.0); assert_eq!(vv.get_min(), 1.0);
+        let empty = RealGrid::from_vec(Vec3i::new(0, 0, 0), false, vec![]);
+        assert_eq!(empty.get_max(), -f32::MAX); assert_eq!(empty.get_min(), f32::MAX);
+    }
+    #[test] fn l1_l2_maxdiff() {
+        let mut g = RealGrid::new(Vec3i::new(3, 3, 3), true); g.set_const(2.0);
+        assert_eq!(g.get_l1(1), 2.0);
+        assert!((g.get_l2(1) - 2.0).abs() < 1e-6);
+        assert_eq!(g.get_l1(0), 54.0);
+        let h = RealGrid::new(Vec3i::new(3, 3, 3), true);
+        assert_eq!(grid_max_diff(&g, &h), 2.0);
+        let mut vg = VecGrid::new(Vec3i::new(1, 1, 1), false); vg.set_const(Vec3::new(1.0, -2.0, 3.0));
+        let vh = VecGrid::new(Vec3i::new(1, 1, 1), false);
+        assert_eq!(grid_max_diff_vec3(&vg, &vh), 6.0);
+    }
+    #[test] fn bounds_dirichlet_neumann() {
+        let mut g = RealGrid::new(Vec3i::new(4, 4, 4), true);
+        g.set_bound(9.0, 0);
+        assert_eq!(g[(0, 0, 0)], 9.0); assert_eq!(g[(3, 3, 3)], 9.0); assert_eq!(g[(1, 1, 1)], 0.0);
+        let mut n = RealGrid::new(Vec3i::new(4, 4, 4), true);
+        n.set(1, 1, 1, 5.0); n.set(2, 2, 2, 7.0);
+        n.set_bound_neumann(0);
+        assert_eq!(n[(0, 1, 1)], 5.0);
+        assert_eq!(n[(3, 2, 2)], 7.0);
+        assert_eq!(n[(1, 1, 1)], 5.0);
+    }
+    #[test] fn permute() {
+        let mut g = RealGrid::new(Vec3i::new(2, 2, 2), true);
+        g.set(1, 0, 0, 7.0);
+        g.permute_axes(2, 1, 0).unwrap();
+        assert_eq!(g[(0, 0, 1)], 7.0);
+        g.permute_axes(0, 0, 1).unwrap();
+        assert_eq!(g[(0, 0, 1)], 7.0);
+        let mut nc = RealGrid::new(Vec3i::new(3, 2, 2), true);
+        assert!(nc.permute_axes(1, 0, 2).is_err());
+        let src = RealGrid::new(Vec3i::new(2, 3, 1), false);
+        let mut out = RealGrid::new(Vec3i::new(3, 2, 1), false);
+        out.base_mut().set_type(src.get_grid_type());
+        src.permute_axes_copy_to_grid(1, 0, 2, &mut out).unwrap();
+        let mut bad = RealGrid::new(Vec3i::new(2, 3, 1), false);
+        assert!(src.permute_axes_copy_to_grid(1, 0, 2, &mut bad).is_err());
+    }
+    #[test] fn compound_assign() {
+        let mut g = RealGrid::new(Vec3i::new(2, 1, 1), false); g.set_const(4.0);
+        let mut a = RealGrid::new(Vec3i::new(2, 1, 1), false); a.set_const(2.0);
+        g += a.clone(); assert_eq!(g[0], 6.0);
+        g -= a.clone(); assert_eq!(g[0], 4.0);
+        g *= a.clone(); assert_eq!(g[0], 8.0);
+        g /= a; assert_eq!(g[0], 4.0);
+        g += 1.0; assert_eq!(g[0], 5.0);
+        g *= 2.0; assert_eq!(g[0], 10.0);
     }
 }
 #[cfg(test)]
