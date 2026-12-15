@@ -129,6 +129,187 @@ pub fn calc_grid_size_factor(s1: Vec3i, s2: Vec3i) -> Vec3 {
     Vec3::new(s1.x as Real / s2.x as Real, s1.y as Real / s2.y as Real, s1.z as Real / s2.z as Real)
 }
 
+// ---------------------------------------------------------------------------
+// Part 5b: Grid<T> storage (upstream Grid<T> in grid.h/.cpp).
+// Deviations: owned Vec<T> instead of solver-managed pointer (no
+// FluidSolver yet, roadmap step 12; no external-data mode), clear() fills
+// T::default() instead of memset 0, copyFrom's assertMsg -> Err.
+// Deferred: interpolation (util step), file I/O (fileio step), compound
+// grid operators/norms/boundaries/permute (5c), MACGrid (5d), FlagGrid (5e).
+// ---------------------------------------------------------------------------
+
+use std::ops::{Add, AddAssign, Deref, DerefMut, Index, IndexMut, Mul, MulAssign, Sub, SubAssign};
+
+/// Upstream typeList<T>() helper: grid type marker per cell type.
+pub trait GridCellType { const GRID_TYPE: i32; }
+impl GridCellType for Real { const GRID_TYPE: i32 = GridType::TypeReal.as_i32(); }
+impl GridCellType for i32 { const GRID_TYPE: i32 = GridType::TypeInt.as_i32(); }
+impl GridCellType for Vec3 { const GRID_TYPE: i32 = GridType::TypeVec3.as_i32(); }
+
+/// Upstream template<class T> class Grid : public GridBase.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid<T> {
+    base: GridBase,
+    data: Vec<T>,
+}
+impl<T> Deref for Grid<T> { type Target = GridBase; fn deref(&self) -> &GridBase { &self.base } }
+impl<T> DerefMut for Grid<T> { fn deref_mut(&mut self) -> &mut GridBase { &mut self.base } }
+
+impl<T: Clone + Default + GridCellType> Grid<T> {
+    /// Upstream Grid(parent, show): zero-filled, type = typeList<T>().
+    pub fn new(size: Vec3i, is_3d: bool) -> Self {
+        let base = GridBase::new(size, is_3d);
+        let n = total_cells(size);
+        let mut g = Self { base, data: vec![T::default(); n] };
+        g.base.set_type(T::GRID_TYPE);
+        g
+    }
+}
+impl<T> Grid<T> {
+    /// Grid from an existing buffer (type marker left TypeNone; set via
+    /// base_mut().set_type). Length must equal sx*sy*sz.
+    pub fn from_vec(size: Vec3i, is_3d: bool, data: Vec<T>) -> Self {
+        assert_eq!(data.len(), total_cells(size), "Grid::from_vec size mismatch");
+        Self { base: GridBase::new(size, is_3d), data }
+    }
+    pub fn base(&self) -> &GridBase { &self.base }
+    pub fn base_mut(&mut self) -> &mut GridBase { &mut self.base }
+    pub fn data(&self) -> &[T] { &self.data }
+    pub fn data_mut(&mut self) -> &mut Vec<T> { &mut self.data }
+    pub fn len(&self) -> usize { self.data.len() }
+    pub fn is_empty(&self) -> bool { self.data.is_empty() }
+
+    /// Upstream get(i,j,k) / operator()(i,j,k).
+    pub fn get(&self, i: i32, j: i32, k: i32) -> &T { &self.data[self.base.index(i, j, k) as usize] }
+    pub fn get_mut(&mut self, i: i32, j: i32, k: i32) -> &mut T { let idx = self.base.index(i, j, k) as usize; &mut self.data[idx] }
+    /// Upstream get(idx) / operator[](idx).
+    pub fn get_idx(&self, idx: IndexInt) -> &T { &self.data[idx as usize] }
+    pub fn get_idx_mut(&mut self, idx: IndexInt) -> &mut T { &mut self.data[idx as usize] }
+    /// Upstream get(pos) / operator()(pos).
+    pub fn get_pos(&self, pos: Vec3i) -> &T { self.get(pos.x, pos.y, pos.z) }
+    pub fn get_pos_mut(&mut self, pos: Vec3i) -> &mut T { self.get_mut(pos.x, pos.y, pos.z) }
+    /// Upstream set(i,j,k,val).
+    pub fn set(&mut self, i: i32, j: i32, k: i32, val: T) { *self.get_mut(i, j, k) = val; }
+
+    /// Upstream getGridType().
+    pub fn get_grid_type(&self) -> i32 { self.base.get_type() }
+
+    /// Upstream swap(): data pointers exchanged; dims must match.
+    pub fn swap(&mut self, other: &mut Grid<T>) -> Result<(), Error> {
+        if other.get_size() != self.get_size() {
+            return Err(Error::new("Grid::swap(): Grid dimensions mismatch."));
+        }
+        std::mem::swap(&mut self.data, &mut other.data);
+        Ok(())
+    }
+}
+impl<T: Clone + Default> Grid<T> {
+    /// Upstream clear(): all cells zero (memset in C++).
+    pub fn clear(&mut self) { self.data.fill(T::default()); }
+    /// Upstream setConst(T).
+    pub fn set_const(&mut self, v: T) { self.data.fill(v); }
+    /// Upstream copyFrom(a, copyType=true). Size mismatch -> Err
+    /// (upstream assertMsg text).
+    pub fn copy_from(&mut self, a: &Grid<T>, copy_type: bool) -> Result<(), Error> {
+        if a.get_size() != self.get_size() {
+            return Err(Error::new(format!("different grid resolutions {} vs {}", a.get_size(), self.get_size())));
+        }
+        self.data.clone_from(&a.data);
+        if copy_type { self.base.set_type(a.get_type()); }
+        Ok(())
+    }
+}
+impl<T: Clone + AddAssign<T>> Grid<T> {
+    /// Upstream addConst(T) (knGridAddConstReal).
+    pub fn add_const(&mut self, v: T) { for c in self.data.iter_mut() { *c += v.clone(); } }
+    /// Upstream add(a) (gridAdd).
+    pub fn add(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::add size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c += o.clone(); } }
+}
+impl<T: Clone + SubAssign<T>> Grid<T> {
+    /// Upstream sub(a) (gridSub).
+    pub fn sub(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::sub size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c -= o.clone(); } }
+}
+impl<T: Clone + MulAssign<T>> Grid<T> {
+    /// Upstream multConst(T) (knGridMultConst).
+    pub fn mult_const(&mut self, v: T) { for c in self.data.iter_mut() { *c *= v.clone(); } }
+    /// Upstream mult(a) (gridMult).
+    pub fn mult(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::mult size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c *= o.clone(); } }
+}
+impl<T: Clone + AddAssign<T>> Grid<T> where T: Mul<T, Output = T> {
+    /// Upstream addScaled(a, factor) (gridScaledAdd; note upstream
+    /// Grid::addScaled passes T factor despite the Real comment).
+    pub fn add_scaled(&mut self, a: &Grid<T>, factor: T) { assert_eq!(a.len(), self.len(), "Grid::addScaled size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c += factor.clone() * o.clone(); } }
+}
+
+impl<T> Index<usize> for Grid<T> { type Output = T; fn index(&self, i: usize) -> &T { &self.data[i] } }
+impl<T> IndexMut<usize> for Grid<T> { fn index_mut(&mut self, i: usize) -> &mut T { &mut self.data[i] } }
+impl<T> Index<(i32, i32, i32)> for Grid<T> { type Output = T; fn index(&self, ijk: (i32, i32, i32)) -> &T { self.get(ijk.0, ijk.1, ijk.2) } }
+impl<T> IndexMut<(i32, i32, i32)> for Grid<T> { fn index_mut(&mut self, ijk: (i32, i32, i32)) -> &mut T { self.get_mut(ijk.0, ijk.1, ijk.2) } }
+
+fn total_cells(size: Vec3i) -> usize {
+    (size.x.max(0) as usize).checked_mul(size.y.max(0) as usize)
+        .and_then(|n| n.checked_mul(size.z.max(0) as usize))
+        .expect("grid size overflow")
+}
+
+/// Upstream PYTHON alias Grid<Real>.
+pub type RealGrid = Grid<Real>;
+/// Upstream PYTHON alias Grid<int>.
+pub type IntGrid = Grid<i32>;
+/// Upstream PYTHON alias Grid<Vec3>.
+pub type VecGrid = Grid<Vec3>;
+
+#[cfg(test)]
+mod grid_storage_tests {
+    use super::*;
+    #[test] fn storage_access_and_layout() {
+        let mut g = RealGrid::new(Vec3i::new(4, 3, 2), true);
+        assert_eq!(g.len(), 24);
+        assert_eq!(g.get_grid_type(), GridType::TypeReal.as_i32());
+        assert_eq!(g.get_dx(), 0.25); // Deref to GridBase
+        g.set(1, 2, 1, 7.5);
+        assert_eq!(*g.get(1, 2, 1), 7.5);
+        assert_eq!(g[21], 7.5); // x fastest: 1 + 4*2 + 12*1
+        assert_eq!(g[(1, 2, 1)], 7.5);
+        *g.get_pos_mut(Vec3i::new(0, 0, 0)) = 1.0;
+        assert_eq!(g[0], 1.0);
+        g.clear();
+        assert!(g.data().iter().all(|v| *v == 0.0));
+    }
+    #[test] fn const_and_grid_ops() {
+        let mut g = RealGrid::new(Vec3i::new(2, 2, 1), false);
+        g.set_const(2.0); assert!(g.data().iter().all(|v| *v == 2.0));
+        g.add_const(1.0); assert!(g.data().iter().all(|v| *v == 3.0));
+        g.mult_const(2.0); assert!(g.data().iter().all(|v| *v == 6.0));
+        let mut a = RealGrid::new(Vec3i::new(2, 2, 1), false);
+        a.set_const(1.0);
+        g.add(&a); assert!(g.data().iter().all(|v| *v == 7.0));
+        g.sub(&a); assert!(g.data().iter().all(|v| *v == 6.0));
+        g.mult(&a); assert!(g.data().iter().all(|v| *v == 6.0));
+        g.add_scaled(&a, 4.0); assert!(g.data().iter().all(|v| *v == 10.0));
+    }
+    #[test] fn copy_from_and_swap() {
+        let mut g = IntGrid::new(Vec3i::new(3, 3, 3), true);
+        g.set_const(5); g.base_mut().set_type(99);
+        let mut h = IntGrid::new(Vec3i::new(3, 3, 3), true);
+        h.copy_from(&g, true).unwrap();
+        assert_eq!(h.get_grid_type(), 99);
+        h.copy_from(&g, false).unwrap();
+        let mut other = IntGrid::new(Vec3i::new(2, 2, 2), true);
+        assert!(h.copy_from(&other, true).is_err());
+        assert!(h.swap(&mut other).is_err());
+        let mut same = IntGrid::new(Vec3i::new(3, 3, 3), true);
+        same.set_const(42);
+        h.swap(&mut same).unwrap();
+        assert!(h.data().iter().all(|v| *v == 42));
+    }
+    #[test] fn types_and_from_vec() {
+        assert_eq!(VecGrid::new(Vec3i::new(2, 2, 1), false).get_grid_type(), 4);
+        let g = Grid::<Real>::from_vec(Vec3i::new(2, 1, 1), false, vec![1.0, 2.0]);
+        assert_eq!(g.get_grid_type(), 0);
+        assert_eq!(*g.get(1, 0, 0), 2.0);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
