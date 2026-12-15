@@ -7,5 +7,6 @@
 //! Upstream reference commit: `494445143507296d16e467160c1889be657f8f74`
 //! License: Apache-2.0 (same as upstream), see `LICENSE`.
 
+pub mod general;
 pub mod vectorbase;
 pub use vectorbase::{Real, Vec3, Vec3i, Vector3D};
