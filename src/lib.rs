@@ -27,6 +27,8 @@ pub mod shapes;
 pub mod multigrid;
 pub mod noisefield;
 pub mod particle;
+pub mod turbulencepart;
+pub mod vortexpart;
 pub mod timing;
 pub mod vector4d;
 pub mod vectorbase;
