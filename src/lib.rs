@@ -18,6 +18,7 @@ pub mod extforces;
 pub mod fire;
 pub mod flip;
 pub mod general;
+pub mod implicitdensityprojection;
 pub mod initplugins;
 pub mod grid;
 pub mod grid4d;
