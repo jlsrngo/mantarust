@@ -15,6 +15,7 @@ pub mod edgecollapse;
 pub mod advection;
 pub mod extforces;
 pub mod general;
+pub mod initplugins;
 pub mod grid;
 pub mod grid4d;
 pub mod integrator;
