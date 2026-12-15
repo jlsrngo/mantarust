@@ -15,6 +15,8 @@ pub mod edgecollapse;
 pub mod general;
 pub mod grid;
 pub mod grid4d;
+pub mod integrator;
+pub mod randomstream;
 pub mod interpol;
 pub mod kernel;
 pub mod levelset;
