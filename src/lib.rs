@@ -18,6 +18,7 @@ pub mod interpol;
 pub mod kernel;
 pub mod levelset;
 pub mod mcubes;
+pub mod mesh;
 pub mod shapes;
 pub mod multigrid;
 pub mod timing;
