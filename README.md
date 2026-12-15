@@ -29,7 +29,7 @@ it goes first). The C++ reference clone lives outside this repo
 | 14 | `source/mesh.h/.cpp`, `edgecollapse.*` | `src/mesh.rs` | partial (core + meshSDF + edgecollapse + shape meshes) |
 | 15 | `source/particle.h/.cpp` | `src/particle.rs` | ✅ (save/load deferred to fileio) |
 | 16 | `turbulencepart.*`, `vortexpart.*`, `vortexsheet.*`, `movingobs.*`, `noisefield.*` | `src/*.rs` | ✅ |
-| 17 | `source/util/{integrator,interpol,interpolHigh,matrixbase,mcubes,quaternion,randomstream,rcmatrix,solvana,simpleimage,vector4d}.*` | `src/util/*.rs` | partial (`interpol`, `vector4d`, `mcubes`, `integrator`, `randomstream`, `matrixbase`, `quaternion` done, pulled forward) |
+| 17 | `source/util/{integrator,interpol,interpolHigh,matrixbase,mcubes,quaternion,randomstream,rcmatrix,solvana,simpleimage,vector4d}.*` | `src/util/*.rs` | partial (`interpol`, `vector4d`, `mcubes`, `integrator`, `randomstream`, `matrixbase`, `quaternion`, `rcmatrix`, `simpleimage` done, pulled forward) |
 | 18 | `source/plugin/*` (19 files) | `src/plugin/*.rs` | ⬜ |
 | 19 | `source/fileio/*`, `gui/*`, `nopython/*`, `preprocessor/*`, `pwrapper/*`, `python/*` | later phases | ⬜ |
 

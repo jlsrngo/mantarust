@@ -24,6 +24,7 @@ pub mod levelset;
 pub mod mcubes;
 pub mod mesh;
 pub mod shapes;
+pub mod simpleimage;
 pub mod matrixbase;
 pub mod movingobs;
 pub mod multigrid;
