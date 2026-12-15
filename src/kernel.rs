@@ -136,7 +136,8 @@ mod tests {
         let rev: Vec<_> = for_ijk_reverse(2, 2, 2).collect();
         assert_eq!(rev[0], (1, 1, 1)); assert_eq!(rev[7], (0, 0, 0));
         assert_eq!(for_idx(2, 3, 4).count(), 24);
-        assert_eq!(for_ijkt_bnd(3, 3, 3, 2, true, true, 1).count(), 1); // interior only
+        assert_eq!(for_ijkt_bnd(3, 3, 3, 2, true, true, 1).count(), 0); // t range 1..1 is empty
+        assert_eq!(for_ijkt_bnd(5, 5, 5, 5, true, true, 1).count(), 81);
         assert_eq!(for_ijkt_bnd(3, 3, 1, 1, false, false, 0).count(), 9);
     }
 }
