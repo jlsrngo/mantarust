@@ -781,6 +781,18 @@ impl MeshPy {
             .ok_or_else(|| PyErr::new::<PyValueError, _>("triangle index out of bounds"))
     }
 
+    fn smooth_mesh(&mut self, strength: f32, steps: i32, min_length: f32, dt: f32) {
+        mantarust::meshplugins::smooth_mesh(&mut self.inner, strength, steps, min_length, dt);
+    }
+
+    fn subdivide_mesh(&mut self, min_angle: f32, min_length: f32, max_length: f32, cut_tubes: bool) {
+        mantarust::meshplugins::subdivide_mesh(&mut self.inner, min_angle, min_length, max_length, cut_tubes);
+    }
+
+    fn kill_small_components(&mut self, elements: i32) {
+        mantarust::meshplugins::kill_small_components(&mut self.inner, elements);
+    }
+
     fn write_obj(&self, path: String, dx: f32, gs: (i32, i32, i32)) -> PyResult<()> {
         conv(mantarust::iomeshes::write_obj_file(&path, &self.inner, dx, to_vec3i(gs)))
     }
@@ -1416,6 +1428,97 @@ fn read_vdb_fn(path: String, dims: (i32, i32, i32)) -> PyResult<RealGridPy> {
     }
 }
 
+#[pyfunction(name = "sphere_levelset")]
+fn sphere_ls_fn(dims: (i32, i32, i32), center: (f32, f32, f32), radius: f32) -> RealGridPy {
+    let shape = mantarust::shapes::SphereShape::new_unit(Vec3::new(center.0, center.1, center.2), radius);
+    RealGridPy { inner: mantarust::shapes::compute_levelset(&shape, to_vec3i(dims), true) }
+}
+
+#[pyfunction(name = "box_levelset")]
+fn box_ls_fn(dims: (i32, i32, i32), p0: (f32, f32, f32), p1: (f32, f32, f32)) -> RealGridPy {
+    let shape = mantarust::shapes::BoxShape::from_p0_p1(Vec3::new(p0.0, p0.1, p0.2), Vec3::new(p1.0, p1.1, p1.2));
+    RealGridPy { inner: mantarust::shapes::compute_levelset(&shape, to_vec3i(dims), true) }
+}
+
+#[pyfunction(name = "apic_map_mac_to_parts")]
+fn apic_mac_fn(flags: &FlagGridPy, vel: &VecGridPy, parts: &ParticleSystemPy, part_vel: &mut PDataVec3Py) -> (PDataVec3Py, PDataVec3Py, PDataVec3Py) {
+    let n = parts.inner.data.len();
+    let mut cpx = PDataVec3Py { inner: ParticleDataImpl::from_data(vec![Vec3::ZERO; n]) };
+    let mut cpy = PDataVec3Py { inner: ParticleDataImpl::from_data(vec![Vec3::ZERO; n]) };
+    let mut cpz = PDataVec3Py { inner: ParticleDataImpl::from_data(vec![Vec3::ZERO; n]) };
+    mantarust::apic::apic_map_mac_grid_to_parts(&mut part_vel.inner, &mut cpx.inner, &mut cpy.inner, &mut cpz.inner, &parts.inner, &vel.inner, &flags.inner, None, 0);
+    (cpx, cpy, cpz)
+}
+
+#[pyfunction(name = "apic_map_parts_to_mac")]
+fn apic_parts_fn(flags: &FlagGridPy, vel: &mut VecGridPy, parts: &ParticleSystemPy, part_vel: &PDataVec3Py, cpx: &PDataVec3Py, cpy: &PDataVec3Py, cpz: &PDataVec3Py) {
+    mantarust::apic::apic_map_parts_to_mac(&flags.inner, &mut vel.inner, &parts.inner, &part_vel.inner, &cpx.inner, &cpy.inner, &cpz.inner, None, None, 0);
+}
+
+#[pyfunction(name = "euler_step_particles")]
+fn euler_fn(parts: &mut ParticleSystemPy, vel: &PDataVec3Py, dt: f32) {
+    mantarust::ptsplugins::euler_step(&mut parts.inner, &vel.inner, dt, None, 0);
+}
+
+#[pyfunction(name = "add_force_pvel")]
+fn force_pvel_fn(pvel: &mut PDataVec3Py, accel: (f32, f32, f32), dt: f32) {
+    mantarust::ptsplugins::add_force_pvel(&mut pvel.inner, Vec3::new(accel.0, accel.1, accel.2), dt, None, 0);
+}
+
+#[pyfunction(name = "kepsilon_update")]
+fn kepsilon_fn(flags: &FlagGridPy, vel: &VecGridPy, k: &mut RealGridPy, eps: &mut RealGridPy, dt: f32, nu: f32, intensity: f32, fill_area: bool) {
+    let size = k.inner.get_size();
+    let is3 = k.inner.is_3d();
+    let mut prod = RealGrid::new(size, is3);
+    let mut nu_t = RealGrid::new(size, is3);
+    let mut strain = RealGrid::new(size, is3);
+    mantarust::kepsilon::kepsilon_compute_production(&vel.inner, &mut k.inner, &mut eps.inner, &mut prod, &mut nu_t, Some(&mut strain), 1.0);
+    mantarust::kepsilon::kepsilon_sources(&mut k.inner, &mut eps.inner, &prod, dt);
+    mantarust::kepsilon::kepsilon_bcs(&flags.inner, &mut k.inner, &mut eps.inner, intensity, nu, fill_area);
+}
+
+#[pyfunction(name = "map_particle_mass")]
+fn map_mass_fn(flags: &mut FlagGridPy, density: &mut RealGridPy, parts: &ParticleSystemPy, source: &PDataRealPy, dt: f32, particle_mass: f32) {
+    let size = density.inner.get_size();
+    let is3 = density.inner.is_3d();
+    let mut delta_x = VecGrid::new(size, is3);
+    let phi_obs = RealGrid::new(size, is3);
+    mantarust::implicitdensityprojection::map_mass_to_grid(&mut flags.inner, &mut density.inner, &parts.inner, &source.inner, &mut delta_x, &phi_obs, dt, particle_mass, false);
+}
+
+#[pyclass(name = "RandomStream")]
+struct RandomStreamPy {
+    inner: mantarust::randomstream::MtRand,
+}
+
+#[pymethods]
+impl RandomStreamPy {
+    #[new]
+    fn new(seed: u32) -> Self {
+        RandomStreamPy { inner: mantarust::randomstream::MtRand::new_seeded(seed) }
+    }
+
+    fn seed(&mut self, s: u32) {
+        self.inner.seed(s);
+    }
+
+    fn rand(&mut self) -> f64 {
+        self.inner.rand()
+    }
+
+    fn rand_int(&mut self) -> u32 {
+        self.inner.rand_int()
+    }
+
+    fn rand_n(&mut self, n: f64) -> f64 {
+        self.inner.rand_n(n)
+    }
+
+    fn rand_exc(&mut self) -> f64 {
+        self.inner.rand_exc()
+    }
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1457,6 +1560,15 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(outflow_fn, m)?)?;
     m.add_function(wrap_pyfunction!(write_vdb_fn, m)?)?;
     m.add_function(wrap_pyfunction!(read_vdb_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(sphere_ls_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(box_ls_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(apic_mac_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(apic_parts_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(euler_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(force_pvel_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(kepsilon_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(map_mass_fn, m)?)?;
+    m.add_class::<RandomStreamPy>()?;
     m.add_function(wrap_pyfunction!(create_mesh_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;

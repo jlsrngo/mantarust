@@ -228,6 +228,63 @@ def main():
     rgm3.read_numpy(rgn)
     assert abs(rgm3.get(1, 2, 3) + 1.5) < 1e-6
     print("RealGrid IO methods ok")
+    sph = mp.sphere_levelset((9, 9, 9), (4.5, 4.5, 4.5), 2.0)
+    assert sph.get(4, 4, 4) < 0.0
+    assert sph.get(0, 0, 0) > 0.0
+    bx = mp.box_levelset((9, 9, 9), (3.0, 3.0, 3.0), (6.0, 6.0, 6.0))
+    assert bx.get(4, 4, 4) < 0.0
+    assert bx.get(0, 0, 0) > 0.0
+    print("Shapes levelset ok")
+    tm = mp.Mesh()
+    for p in [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0), (0.0, 0.0, 2.0)]:
+        tm.add_node(p)
+    for t in [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]:
+        tm.add_tri(*t)
+    tm.smooth_mesh(0.1, 2, 0.01, 0.1)
+    tm.subdivide_mesh(0.5, 0.1, 10.0, False)
+    tm.kill_small_components(100000)
+    print("MeshPlugins ok, tris now", tm.num_tris())
+    ps3 = mp.ParticleSystem()
+    ps3.add_particle((2.5, 2.5, 2.5))
+    fl5 = mp.FlagGrid((5, 5, 5), True)
+    fl5.set_const_fluid()
+    vv5 = mp.VecGrid((5, 5, 5), True)
+    vv5.set_const((1.0, 0.0, 0.0))
+    pv3 = mp.PDataVec3(1)
+    cx3, cy3, cz3 = mp.apic_map_mac_to_parts(fl5, vv5, ps3, pv3)
+    assert abs(pv3.get(0)[0] - 1.0) < 1e-4, pv3.get(0)
+    vv_back = mp.VecGrid((5, 5, 5), True)
+    mp.apic_map_parts_to_mac(fl5, vv_back, ps3, pv3, cx3, cy3, cz3)
+    assert abs(vv_back.get_centered(2, 2, 2)[0]) > 0.01, vv_back.get_centered(2, 2, 2)
+    mp.euler_step_particles(ps3, pv3, 0.5)
+    px = ps3.positions()[0][0]
+    assert px > 2.5, ps3.positions()
+    pvf = mp.PDataVec3(1)
+    mp.add_force_pvel(pvf, (0.0, -2.0, 0.0), 0.1)
+    assert abs(pvf.get(0)[1] + 0.2) < 1e-6, pvf.get(0)
+    print("APIC+Particles ok")
+    kgrid = mp.RealGrid((5, 5, 5), True)
+    kgrid.set_const(0.1)
+    egrid = mp.RealGrid((5, 5, 5), True)
+    egrid.set_const(0.01)
+    mp.kepsilon_update(fl5, vv5, kgrid, egrid, 0.1, 0.01, 0.05, False)
+    kval = kgrid.get(2, 2, 2)
+    assert kval == kval and kval >= 0.0, kval
+    print("KEpsilon ok, k center=%.5f" % kval)
+    densm = mp.RealGrid((5, 5, 5), True)
+    srcm = mp.PDataReal(1)
+    srcm.set(0, 1.0)
+    mp.map_particle_mass(fl5, densm, ps3, srcm, 0.1, 1.0)
+    dabs = max(abs(densm.get(i, j, k)) for k in range(5) for j in range(5) for i in range(5))
+    assert dabs > 0.0, dabs
+    print("ImplicitDensityProjection ok, max|density|=%.4f" % dabs)
+    r1 = mp.RandomStream(42)
+    r2 = mp.RandomStream(42)
+    seq1 = [r1.rand() for _ in range(3)]
+    seq2 = [r2.rand() for _ in range(3)]
+    assert seq1 == seq2 and all(0.0 <= v <= 1.0 for v in seq1), seq1
+    assert 0 <= r1.rand_int() < 4294967296
+    print("RandomStream ok", seq1[0])
     print("BINDING TEST PASS")
 
 
