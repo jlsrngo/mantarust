@@ -816,6 +816,34 @@ impl FluidSolverPy {
     fn step(&mut self) {
         self.inner.step();
     }
+
+    fn create_real_grid(&self) -> RealGridPy {
+        RealGridPy { inner: RealGrid::new(self.inner.get_grid_size(), self.inner.is_3d()) }
+    }
+
+    fn create_int_grid(&self) -> IntGridPy {
+        IntGridPy { inner: IntGrid::new(self.inner.get_grid_size(), self.inner.is_3d()) }
+    }
+
+    fn create_vec_grid(&self) -> VecGridPy {
+        VecGridPy { inner: VecGrid::mac_new(self.inner.get_grid_size(), self.inner.is_3d()) }
+    }
+
+    fn create_flag_grid(&self) -> FlagGridPy {
+        FlagGridPy { inner: FlagGrid::flag_new(self.inner.get_grid_size(), self.inner.is_3d()) }
+    }
+
+    fn create_phi_grid(&self) -> RealGridPy {
+        RealGridPy { inner: mantarust::levelset::levelset_new(self.inner.get_grid_size(), self.inner.is_3d()) }
+    }
+
+    fn create_particles(&self) -> ParticleSystemPy {
+        ParticleSystemPy { inner: ParticleSystem::<BasicParticleData>::basic_new() }
+    }
+
+    fn create_mesh(&self) -> MeshPy {
+        MeshPy { inner: Mesh::new() }
+    }
 }
 
 #[pyclass(name = "NoiseField")]
@@ -1237,6 +1265,32 @@ fn create_mesh_fn(phi: &RealGridPy, mesh: &mut MeshPy) -> PyResult<()> {
     conv(mantarust::levelset::create_mesh(&phi.inner, &mut mesh.inner))
 }
 
+#[pyfunction(name = "advect_semi_lagrange_mac")]
+fn advect_mac_fn(flags: &FlagGridPy, vel: &VecGridPy, grid: &mut VecGridPy, dt: f32) -> PyResult<()> {
+    conv(mantarust::advection::advect_semi_lagrange_mac(&flags.inner, &vel.inner, &mut grid.inner, 1, 1.0, 1, 2, 1, dt))
+}
+
+#[pyfunction(name = "vorticity_confinement")]
+fn confinement_fn(flags: &FlagGridPy, vel: &mut VecGridPy, strength: f32, weight: Option<&RealGridPy>) {
+    mantarust::extforces::vorticity_confinement(&mut vel.inner, &flags.inner, strength, weight.map(|w| &w.inner));
+}
+
+#[pyfunction(name = "correct_velocity")]
+fn correct_velocity_fn(vel: &mut VecGridPy, pressure: &RealGridPy, flags: &FlagGridPy) {
+    let opts = mantarust::pressure::PressureOpts::default();
+    mantarust::pressure::correct_velocity(&mut vel.inner, &pressure.inner, &flags.inner, None, opts.gf_clamp, None, opts.surf_tens);
+}
+
+#[pyfunction(name = "apply_noise_vec3")]
+fn apply_noise_fn(flags: &FlagGridPy, vel: &mut VecGridPy, noise: &NoiseFieldPy, scale: f32, scale_spatial: f32, weight: Option<&RealGridPy>, time: f32, dx: f32) {
+    mantarust::waveletturbulence::apply_noise_vec3(&flags.inner, &mut vel.inner, &noise.inner, scale, scale_spatial, weight.map(|w| &w.inner), None, time, dx);
+}
+
+#[pyfunction(name = "extrapolate_vel_convective_bc")]
+fn extrapolate_fn(flags: &FlagGridPy, vel: &VecGridPy, vel_dst: &mut VecGridPy, vel_prev: &VecGridPy, dt: f32) {
+    mantarust::advection::extrapolate_vel_convective_bc(&flags.inner, &vel.inner, &mut vel_dst.inner, &vel_prev.inner, dt);
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1263,6 +1317,11 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(add_gravity_fn, m)?)?;
     m.add_function(wrap_pyfunction!(add_buoyancy_fn, m)?)?;
     m.add_function(wrap_pyfunction!(solve_pressure_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(advect_mac_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(confinement_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(correct_velocity_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(apply_noise_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(extrapolate_fn, m)?)?;
     m.add_function(wrap_pyfunction!(create_mesh_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;

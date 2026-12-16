@@ -161,6 +161,25 @@ def main():
     mp.create_mesh_from_levelset(phi, meshl)
     assert meshl.num_nodes() > 0 and meshl.num_tris() > 0
     print("Levelset ok")
+    solver1 = mp.FluidSolver((8, 8, 8))
+    rg = solver1.create_real_grid()
+    assert rg.dims == (8, 8, 8)
+    rg.set_const(2.0)
+    assert rg.get(1, 1, 1) == 2.0
+    fg1 = solver1.create_flag_grid()
+    fg1.set_const_fluid()
+    assert fg1.get(1, 1, 1) == 1
+    vg1 = solver1.create_vec_grid()
+    vg1.set_const((1.0, 0.0, 0.0))
+    assert abs(vg1.get_centered(4, 4, 4)[0] - 1.0) < 1e-6
+    phig = solver1.create_phi_grid()
+    phig.set_const(-2.0)
+    assert phig.get(4, 4, 4) < 0.0
+    mp.extrapolate_vel_convective_bc(fg1, vg1, vg1.clone_grid(), vg1.clone_grid(), 0.1)
+    mp.apply_noise_vec3(fg1, vg1, noise, 0.5, 1.0, None, 0.0, 0.1)
+    mp.vorticity_confinement(fg1, vg1, 0.05, None)
+    mp.correct_velocity(vg1, pres, flags9)
+    print("SolverFactory+Plugins ok")
     print("BINDING TEST PASS")
 
 
