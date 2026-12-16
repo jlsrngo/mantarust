@@ -1554,6 +1554,154 @@ impl RandomStreamPy {
     }
 }
 
+#[pyfunction(name = "fluid_guiding_precompute")]
+fn guiding_pre_fn(blur_radius: i32) {
+    mantarust::fluidguiding::admm_precompute_separable(blur_radius);
+}
+
+#[pyfunction(name = "fluid_guiding_release")]
+fn guiding_rel_fn() {
+    mantarust::fluidguiding::release_blur_precomp();
+}
+
+#[pyfunction(name = "gaussian_blur3d")]
+fn gaussian_blur_fn(grid: &mut VecGridPy, flags: &FlagGridPy, blur_radius: i32) {
+    mantarust::fluidguiding::admm_precompute_separable(blur_radius);
+    let kernel_size = 2 * blur_radius + 1;
+    let kernel = mantarust::fluidguiding::get_1d_gaussian_blur_kernel(kernel_size as i64, kernel_size);
+    mantarust::fluidguiding::apply_separable_gaussian_blur(&mut grid.inner, &flags.inner, &kernel);
+}
+
+#[pyfunction(name = "get_spiral_velocity")]
+fn spiral_fn(flags: &FlagGridPy, vel: &mut VecGridPy, strength: f32, with_3d: bool) {
+    mantarust::fluidguiding::get_spiral_velocity(&flags.inner, &mut vel.inner, strength, with_3d);
+}
+
+#[pyfunction(name = "fluid_guiding")]
+fn fluid_guiding_fn(vel: &mut VecGridPy, vel_t: &VecGridPy, pressure: &mut RealGridPy, flags: &FlagGridPy, weight: &RealGridPy, blur_radius: i32, theta: f32, tau: f32, sigma: f32, eps_rel: f32, eps_abs: f32, max_iters: i32) -> PyResult<()> {
+    mantarust::fluidguiding::admm_precompute_separable(blur_radius);
+    let opts = mantarust::pressure::PressureOpts::default();
+    conv(mantarust::fluidguiding::pd_fluid_guiding(&mut vel.inner, &vel_t.inner, &mut pressure.inner, &flags.inner, &weight.inner, blur_radius, theta, tau, sigma, eps_rel, eps_abs, max_iters, None, None, None, None, opts.gf_clamp, opts.cg_max_iter_fac, opts.cg_accuracy, opts.preconditioner, false, None, 0.0))
+}
+
+#[pyclass(unsendable, name = "SurfaceTurbulence")]
+struct SurfTurbPy {
+    state: mantarust::surfaceturbulence::SurfaceTurbulenceState,
+    normals: ParticleDataImpl<Vec3>,
+    wave_h: ParticleDataImpl<Real>,
+    wave_dt_h: ParticleDataImpl<Real>,
+    wave_source: ParticleDataImpl<Real>,
+    wave_seed: ParticleDataImpl<Real>,
+    wave_seed_amp: ParticleDataImpl<Real>,
+}
+
+fn ensure_len_real(p: &mut ParticleDataImpl<Real>, n: usize) {
+    if p.data.len() < n {
+        p.data.resize(n, 0.0);
+    }
+}
+
+fn ensure_len_vec3(p: &mut ParticleDataImpl<Vec3>, n: usize) {
+    if p.data.len() < n {
+        p.data.resize(n, Vec3::ZERO);
+    }
+}
+
+#[pymethods]
+impl SurfTurbPy {
+    #[new]
+    #[pyo3(signature = (res = 64))]
+    fn new(res: i32) -> Self {
+        let mut state = mantarust::surfaceturbulence::SurfaceTurbulenceState::new();
+        mantarust::surfaceturbulence::set_params(&mut state, res, 1.0, 20, 4, 0.005, 16.0, 0.0, 4.0, 0.25, 800.0, 0.5, 0.025, 0.01, 0.05);
+        state.accel_coarse.init(2 * res);
+        state.accel_surface.init(2 * res + 1);
+        SurfTurbPy {
+            state,
+            normals: ParticleDataImpl::from_data(Vec::new()),
+            wave_h: ParticleDataImpl::from_data(Vec::new()),
+            wave_dt_h: ParticleDataImpl::from_data(Vec::new()),
+            wave_source: ParticleDataImpl::from_data(Vec::new()),
+            wave_seed: ParticleDataImpl::from_data(Vec::new()),
+            wave_seed_amp: ParticleDataImpl::from_data(Vec::new()),
+        }
+    }
+
+    #[pyo3(signature = (res, outer_radius, surface_density, nb_iterations, dt, wave_speed, wave_damping, wave_seed_frequency, wave_max_amplitude, wave_max_frequency, wave_max_seeding_amplitude, thresh_center, thresh_radius, step_ratio))]
+    fn set_params(&mut self, res: i32, outer_radius: f32, surface_density: i32, nb_iterations: i32, dt: f32, wave_speed: f32, wave_damping: f32, wave_seed_frequency: f32, wave_max_amplitude: f32, wave_max_frequency: f32, wave_max_seeding_amplitude: f32, thresh_center: f32, thresh_radius: f32, step_ratio: f32) {
+        mantarust::surfaceturbulence::set_params(&mut self.state, res, outer_radius, surface_density, nb_iterations, dt, wave_speed, wave_damping, wave_seed_frequency, wave_max_amplitude, wave_max_frequency, wave_max_seeding_amplitude, thresh_center, thresh_radius, step_ratio);
+    }
+
+    fn set_dt(&mut self, dt: f32) {
+        self.state.params.dt = dt;
+    }
+
+    fn step(&mut self, surf: &ParticleSystemPy, coarse: &ParticleSystemPy) {
+        self.state.update_accel_coarse(&coarse.inner);
+        self.state.update_accel_surface(&surf.inner);
+        let n = surf.inner.data.len();
+        ensure_len_vec3(&mut self.normals, n);
+        ensure_len_real(&mut self.wave_h, n);
+        ensure_len_real(&mut self.wave_dt_h, n);
+        ensure_len_real(&mut self.wave_source, n);
+        ensure_len_real(&mut self.wave_seed, n);
+        ensure_len_real(&mut self.wave_seed_amp, n);
+        mantarust::surfaceturbulence::compute_surface_normals(&self.state, &surf.inner, &coarse.inner, &mut self.normals);
+        self.state.frame_count += 1;
+        mantarust::surfaceturbulence::surface_waves(&mut self.state, &surf.inner, &self.normals, &mut self.wave_h, &mut self.wave_dt_h, &mut self.wave_source, &mut self.wave_seed, &mut self.wave_seed_amp);
+    }
+
+    fn wave_heights(&self) -> Vec<f32> {
+        self.wave_h.data.iter().map(|v| *v as f32).collect()
+    }
+
+    fn init_fines(&mut self, coarse: &ParticleSystemPy, surf: &mut ParticleSystemPy, flags: &FlagGridPy) {
+        mantarust::surfaceturbulence::init_fines(&self.state, &coarse.inner, &mut surf.inner, &flags.inner);
+    }
+
+    fn advect_points(&mut self, surf: &mut ParticleSystemPy, coarse: &ParticleSystemPy, prev: &PDataVec3Py) {
+        mantarust::surfaceturbulence::advect_surface_points(&self.state, &mut surf.inner, &coarse.inner, &prev.inner);
+    }
+}
+
+#[pyclass(unsendable, name = "VortexParticles")]
+struct VortexPy {
+    inner: mantarust::vortexpart::VortexParticleSystem,
+}
+
+#[pymethods]
+impl VortexPy {
+    #[new]
+    fn new() -> Self {
+        VortexPy { inner: mantarust::vortexpart::VortexParticleSystem::new() }
+    }
+
+    fn add_particle(&mut self, pos: (f32, f32, f32), vorticity: (f32, f32, f32), sigma: f32) {
+        self.inner.base.add(mantarust::vortexpart::VortexParticleData::new(Vec3::new(pos.0, pos.1, pos.2), Vec3::new(vorticity.0, vorticity.1, vorticity.2), sigma));
+    }
+
+    fn count(&self) -> usize {
+        self.inner.base.data.len()
+    }
+
+    fn positions(&self) -> Vec<(f32, f32, f32)> {
+        self.inner.base.data.iter().map(|p| (p.pos.x, p.pos.y, p.pos.z)).collect()
+    }
+
+    fn velocity_at(&self, pos: (f32, f32, f32), scale: f32) -> (f32, f32, f32) {
+        let v = mantarust::vortexpart::vortex_kernel(Vec3::new(pos.0, pos.1, pos.2), &self.inner.base.data, scale);
+        (v.x, v.y, v.z)
+    }
+
+    fn advect_self(&mut self, scale: f32, mode: i32, dt: f32) -> PyResult<()> {
+        conv(self.inner.advect_self(scale, mode, dt))
+    }
+
+    fn apply_to_mesh(&mut self, mesh: &mut MeshPy, scale: f32, mode: i32, dt: f32) -> PyResult<()> {
+        conv(self.inner.apply_to_mesh(&mut mesh.inner, scale, mode, dt))
+    }
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1604,6 +1752,13 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(kepsilon_fn, m)?)?;
     m.add_function(wrap_pyfunction!(map_mass_fn, m)?)?;
     m.add_class::<RandomStreamPy>()?;
+    m.add_class::<SurfTurbPy>()?;
+    m.add_class::<VortexPy>()?;
+    m.add_function(wrap_pyfunction!(guiding_pre_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(guiding_rel_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(gaussian_blur_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(spiral_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(fluid_guiding_fn, m)?)?;
     m.add("TypeFluid", 1)?;
     m.add("TypeObstacle", 2)?;
     m.add("TypeEmpty", 4)?;

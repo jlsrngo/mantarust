@@ -288,6 +288,61 @@ def main():
     assert mp.TypeFluid == 1 and mp.TypeObstacle == 2 and mp.TypeOpen if hasattr(mp, "TypeOpen") else mp.TypeFluid == 1
     assert mp.PcMIC == 1 and mp.PcMGDynamic == 2 and mp.IntRK4 == 2 and mp.PtypeTracer == 16
     print("Defines constants ok")
+    gsize = (9, 9, 9)
+    gflags = mp.FlagGrid(gsize, True)
+    gflags.set_const_fluid()
+    for k in range(9):
+        for j in range(9):
+            for i in range(9):
+                if i in (0, 8) or j in (0, 8) or k in (0, 8):
+                    gflags.set(i, j, k, 2)
+    gvel = mp.VecGrid(gsize, True)
+    gvel.set_const((1.0, 0.0, 0.0))
+    gvel_t = mp.VecGrid(gsize, True)
+    gvel_t.set_const((0.5, 0.0, 0.0))
+    gweight = mp.RealGrid(gsize, True)
+    gweight.set_const(1.0)
+    gpres = mp.RealGrid(gsize, True)
+    mp.fluid_guiding_precompute(1)
+    mp.gaussian_blur3d(gvel, gflags, 1)
+    mp.get_spiral_velocity(gflags, gvel, 0.1, True)
+    mp.fluid_guiding(gvel, gvel_t, gpres, gflags, gweight, 1, 0.1, 0.1, 0.1, 0.001, 0.001, 3)
+    mp.fluid_guiding_release()
+    gv = gvel.get_centered(4, 4, 4)
+    assert gv[0] == gv[0] and gv[1] == gv[1]
+    print("FluidGuiding ok, vel center", gv)
+    coarse = mp.ParticleSystem()
+    surf = mp.ParticleSystem()
+    for oz in (-1.5, 0.0, 1.5):
+        for oy in (-1.5, 0.0, 1.5):
+            for ox in (-1.5, 0.0, 1.5):
+                coarse.add_particle((4.5 + ox, 4.5 + oy, 4.5 + oz))
+                surf.add_particle((4.5 + ox, 4.5 + oy, 4.5 + oz))
+    st = mp.SurfaceTurbulence()
+    st.set_dt(0.01)
+    st.step(surf, coarse)
+    heights = st.wave_heights()
+    assert len(heights) == len(surf.positions())
+    assert all(h == h for h in heights)
+    st9 = mp.SurfaceTurbulence(9)
+    coarse1 = mp.ParticleSystem()
+    coarse1.add_particle((1.5, 4.5, 4.5))
+    surf2 = mp.ParticleSystem()
+    st9.init_fines(coarse1, surf2, gflags)
+    n2 = len(surf2.positions())
+    assert n2 > 0, n2
+    prev = mp.PDataVec3.from_list(surf2.positions())
+    st9.advect_points(surf2, coarse1, prev)
+    print("SurfaceTurbulence ok, heights=%d init_fines generated=%d" % (len(heights), n2))
+    vp = mp.VortexParticles()
+    vp.add_particle((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.0)
+    vp.add_particle((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+    u = vp.velocity_at((1.0, 0.0, 0.0), 1.0)
+    import math as _math
+    assert abs(u[1] + _math.exp(-0.5)) < 1e-5, u
+    vp.advect_self(1.0, 0, 0.1)
+    assert vp.positions()[1][1] < 0.0, vp.positions()
+    print("VortexParticles ok")
     print("BINDING TEST PASS")
 
 
