@@ -1,23 +1,15 @@
-//! Port of upstream source/util/rcmatrix.h (Ryoichi Ando / Robert Bridson,
-//! required for PD optimizations). Concrete index/value types (i64/Real)
-//! instead of the C++ templates (upstream Matrix alias is int/Real).
-//! Parallel loops are sequential here. Dynamic-iterator offset misuse
-//! panics instead of upstream exit(0).
 
 use crate::vectorbase::{Real, VECTOR_EPSILON};
 use std::io::Write as _;
 
-/// Upstream default_expected_none_zeros.
 pub const DEFAULT_EXPECTED_NONE_ZEROS: i64 = 7;
 
-/// Upstream RowEntry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RowEntry {
     pub index: Vec<i64>,
     pub value: Vec<Real>,
 }
 
-/// Upstream template<class N,T> struct RCMatrix (concrete i64/Real here).
 #[derive(Debug, Clone)]
 pub struct RcMatrix {
     pub n: i64,
@@ -79,7 +71,6 @@ impl RcMatrix {
     fn offset_of(&self, i: i64) -> i64 {
         if self.offsets.is_empty() { 0 } else { self.offsets[i as usize] }
     }
-    /// Upstream operator()(i,j).
     pub fn get(&self, i: i64, j: i64) -> Real {
         assert!(i < self.n);
         let mut it = self.row_begin(i, 0);
@@ -132,7 +123,6 @@ impl RcMatrix {
             row.value.push(v);
         }
     }
-    /// Upstream fix_element: j must be the biggest column, no duplication check.
     pub fn fix_element(&mut self, i: i64, j: i64, v: Real) {
         if v.abs() > VECTOR_EPSILON {
             assert!(i < self.n);
@@ -143,7 +133,6 @@ impl RcMatrix {
             row.value.push(v);
         }
     }
-    /// Upstream trim_zero_entries(e) -> deleted count.
     pub fn trim_zero_entries(&mut self, e: Real) -> i64 {
         let mut deleted = vec![0i64; self.n.max(0) as usize];
         for i in 0..self.n {
@@ -203,7 +192,6 @@ impl RcMatrix {
         }
         true
     }
-    /// Upstream expand().
     pub fn expand(&mut self) {
         if self.offsets.is_empty() { return; }
         for i in 1..self.n {
@@ -220,7 +208,6 @@ impl RcMatrix {
     pub fn column(&self, i: i64) -> i64 {
         if self.empty(i) { 0 } else { self.row_begin(i, self.row_nonzero_size(i) - 1).index() }
     }
-    /// Upstream getColumnSize (empty rows contribute 1 upstream; kept).
     pub fn get_column_size(&self) -> i64 {
         let mut max_column = 0i64;
         for i in 0..self.n {
@@ -452,7 +439,6 @@ impl RcMatrix {
         }
         result
     }
-    /// Upstream write_matlab (returns the string instead of streaming).
     pub fn write_matlab_string(&self, rows: u32, columns: u32, name: &str) -> String {
         let mut out = format!("{}=sparse([", name);
         for i in 0..self.n {
@@ -482,7 +468,6 @@ impl RcMatrix {
         let mut f = std::fs::File::create(filename).map_err(|e| crate::general::Error::new(e.to_string()))?;
         f.write_all(text.as_bytes()).map_err(|e| crate::general::Error::new(e.to_string()))
     }
-    /// Upstream print_readable (returns the string instead of cout).
     pub fn print_readable_string(&self, name: &str, print_nonzero: bool) -> String {
         let mut out = format!("{} \n", name);
         for i in 0..self.n {
@@ -512,7 +497,6 @@ impl std::ops::Mul<&[Real]> for RcMatrix {
     fn mul(self, rhs: &[Real]) -> Vec<Real> { self.mul_vec(rhs) }
 }
 
-/// Upstream iterator over a row.
 pub struct RcIterator<'a> {
     entry: Option<&'a RowEntry>,
     k: usize,
@@ -526,7 +510,6 @@ impl<'a> RcIterator<'a> {
     pub fn index_raw(&self) -> i64 { self.entry.unwrap().index[self.k] }
     pub fn size(&self) -> i64 { self.entry.map(|e| e.index.len()).unwrap_or(0) as i64 }
 }
-/// Upstream DynamicIterator.
 pub struct RcDynamicIterator<'a> {
     entry: &'a mut RowEntry,
     k: usize,
@@ -541,7 +524,6 @@ impl<'a> RcDynamicIterator<'a> {
     pub fn set_index(&mut self, idx: i64) { self.entry.index[self.k] = idx; }
 }
 
-/// Upstream operator*(diagonal vector, matrix).
 pub fn diag_mul(diagonal: &[Real], a: &RcMatrix) -> RcMatrix {
     let mut result = a.clone();
     for row in 0..result.n {
@@ -555,7 +537,6 @@ pub fn diag_mul(diagonal: &[Real], a: &RcMatrix) -> RcMatrix {
     result
 }
 
-/// Upstream template<class N,T> struct RCFixedMatrix (concrete i64/Real).
 #[derive(Debug, Clone, Default)]
 pub struct RcFixedMatrix {
     pub rowstart: Vec<i64>,
@@ -644,7 +625,6 @@ impl RcFixedMatrix {
         result
     }
 }
-/// Upstream RCFixedMatrix::Iterator.
 pub struct FixedIterator<'a> {
     index_array: &'a [i64],
     value_array: &'a [Real],
@@ -660,9 +640,7 @@ impl<'a> FixedIterator<'a> {
     pub fn size(&self) -> i64 { (self.end - self.start) as i64 }
 }
 
-/// Upstream typedef RCMatrix<int,Real> Matrix.
 pub type Matrix = RcMatrix;
-/// Upstream typedef RCFixedMatrix<int,Real> FixedMatrix.
 pub type FixedMatrix = RcFixedMatrix;
 
 #[cfg(test)]
@@ -689,7 +667,7 @@ mod tests {
         let prod = m.mul_mat(&m);
         assert_eq!(prod.get(0, 0), 5.0);
         assert_eq!(m.norm_inf_val(), 2.0);
-        assert_eq!(m.norm_l2_sqr(), 16.0); // 3*4 diag + 4*1 off-diag
+        assert_eq!(m.norm_l2_sqr(), 16.0);
         let mut asym = lap();
         asym.set_element(0, 1, -3.0);
         assert!(!asym.is_symmetric(VECTOR_EPSILON));

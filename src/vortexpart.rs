@@ -1,12 +1,9 @@
-//! Port of upstream source/vortexpart.h + vortexpart.cpp
-//! (experimental upstream, as its header warns).
 
 use crate::integrator::{integrate_point_set, ParticleLike};
 use crate::mesh::{Mesh, Node, NF_FIXED};
 use crate::particle::{PartLike, ParticleSystem, SystemType, PDELETE};
 use crate::vectorbase::{cross, dot, norm_square, normalize, Real, Vec3};
 
-/// Upstream struct VortexParticleData.
 #[derive(Debug, Clone, Copy)]
 pub struct VortexParticleData {
     pub pos: Vec3,
@@ -34,7 +31,6 @@ impl ParticleLike for Node {
     fn set_pos(&mut self, p: Vec3) { self.pos = p; }
 }
 
-/// Upstream VortexKernel (Gaussian vortex particle velocity at point p).
 pub fn vortex_kernel(p: Vec3, vp: &[VortexParticleData], scale: Real) -> Vec3 {
     let mut u = Vec3::ZERO;
     for vp_i in vp.iter() {
@@ -58,14 +54,12 @@ pub fn vortex_kernel(p: Vec3, vp: &[VortexParticleData], scale: Real) -> Vec3 {
     u
 }
 
-/// Upstream class VortexParticleSystem.
 pub struct VortexParticleSystem {
     pub base: ParticleSystem<VortexParticleData>,
     pub name: String,
 }
 impl VortexParticleSystem {
     pub fn new() -> Self { Self { base: ParticleSystem::new(), name: String::new() } }
-    /// Upstream advectSelf(scale=1, mode=IntRK4); dt from the solver upstream.
     pub fn advect_self(&mut self, scale: Real, mode: i32, dt: Real) -> Result<(), crate::general::Error> {
         let strengths: Vec<(Vec3, Real, i32)> = self.base.data.iter().map(|p| (p.vorticity, p.sigma, p.flag)).collect();
         let s = scale * dt;
@@ -82,7 +76,6 @@ impl VortexParticleSystem {
             }).collect()
         }, mode)
     }
-    /// Upstream applyToMesh(mesh, scale=1, mode=IntRK4).
     pub fn apply_to_mesh(&self, mesh: &mut Mesh, scale: Real, mode: i32, dt: Real) -> Result<(), crate::general::Error> {
         let vp: Vec<VortexParticleData> = self.base.data.clone();
         let s = scale * dt;
@@ -92,7 +85,6 @@ impl VortexParticleSystem {
             }).collect()
         }, mode)
     }
-    /// Upstream clone().
     pub fn clone_vortex(&mut self) -> VortexParticleSystem {
         self.base.compress();
         VortexParticleSystem { base: self.base.clone_system(), name: self.name.clone() }
@@ -106,7 +98,7 @@ mod tests {
     #[test] fn kernel_values() {
         let vp = vec![VortexParticleData::new(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), 1.0)];
         let u = vortex_kernel(Vec3::new(1.0, 0.0, 0.0), &vp, 1.0);
-        let expect = -2.0 * (-0.5f32).exp(); // cross((1,0,0),(0,0,1)) = -y
+        let expect = -2.0 * (-0.5f32).exp();
         assert!((u.y - expect).abs() < 1e-6, "{u:?} expect y={expect}");
         assert!(u.x.abs() < 1e-6 && u.z.abs() < 1e-6);
         assert_eq!(vortex_kernel(Vec3::new(10.0, 0.0, 0.0), &vp, 1.0), Vec3::ZERO);

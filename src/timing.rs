@@ -1,16 +1,8 @@
-//! Port of upstream source/timing.h + timing.cpp.
-//!
-//! Upstream TimingData is a singleton taking FluidSolver* (only used for
-//! getName() in stop()). This port is an owned struct and takes the parent
-//! solver name directly ("" when there is none); FluidSolver itself is
-//! ported later (roadmap step 12) and will pass its name here.
-//! The Python Timings wrapper class is deferred to the pwrapper phase.
 
 use crate::general::{Error, MuTime};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
-/// Upstream TimingSet (protected member of TimingData).
 #[derive(Debug, Clone)]
 pub struct TimingSet {
     pub cur: MuTime,
@@ -24,7 +16,6 @@ impl TimingSet {
 }
 impl Default for TimingSet { fn default() -> Self { Self::new() } }
 
-/// Upstream class TimingData. BTreeMap mirrors std::map iteration order.
 #[derive(Debug, Clone, Default)]
 pub struct TimingData {
     updated: bool,
@@ -36,14 +27,11 @@ pub struct TimingData {
 impl TimingData {
     pub fn new() -> Self { Self::default() }
 
-    /// Upstream start(FluidSolver*, name): remember plugin, restart timer.
     pub fn start(&mut self, name: &str) {
         self.m_last_plugin = name.to_string();
         self.m_plugin_timer = MuTime::new();
     }
 
-    /// Upstream stop(FluidSolver*, name). parent_name mirrors
-    /// parent ? parent->getName() : "" in C++; pass "" for no solver.
     pub fn stop(&mut self, parent_name: &str, name: &str) {
         if self.m_last_plugin == name && name != "FluidSolver::step" {
             self.updated = true;
@@ -64,7 +52,6 @@ impl TimingData {
         }
     }
 
-    /// Upstream protected step(): fold cur into total, clear cur.
     fn step(&mut self) {
         if self.updated { self.num += 1; }
         for sets in self.m_data.values_mut() {
@@ -77,8 +64,6 @@ impl TimingData {
         self.updated = false;
     }
 
-    /// Upstream print(): formats the report (returned here instead of
-    /// printf) and calls step(), exactly as upstream does.
     pub fn print(&mut self) -> String {
         let mut total = MuTime::cleared();
         for sets in self.m_data.values() { for it in sets { total += it.cur; } }
@@ -97,11 +82,6 @@ impl TimingData {
         out
     }
 
-    /// Upstream saveMean(filename). Faithful port, including upstream order:
-    /// step() runs before the per-set lines, so cur is already cleared when
-    /// the trailing total is summed (upstream prints a zero total there).
-    /// Deviation: total/num with num==0 yields a cleared MuTime instead of
-    /// upstream undefined behaviour.
     pub fn save_mean(&mut self, filename: &str) -> Result<(), Error> {
         self.step();
         let mut ofs = std::fs::File::create(filename)
@@ -122,7 +102,6 @@ impl TimingData {
         Ok(())
     }
 
-    /// Number of finished steps (upstream num, advanced by step()).
     pub fn num_steps(&self) -> i32 { self.num }
 }
 
@@ -136,9 +115,9 @@ mod tests {
         let sets = &t.m_data["Advect"];
         assert_eq!(sets.len(), 1);
         assert!(sets[0].updated);
-        t.stop("", "Other"); // not last plugin: ignored
+        t.stop("", "Other"); 
         assert!(!t.m_data.contains_key("Other"));
-        let out = t.print(); // calls step()
+        let out = t.print();
         assert!(out.contains("-- STEP   0"), "{out:?}");
         assert!(out.contains("Advect"), "{out:?}");
         assert!(out.contains("Total :"), "{out:?}");

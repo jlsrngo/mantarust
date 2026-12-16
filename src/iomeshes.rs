@@ -1,17 +1,3 @@
-//! Port of upstream source/fileio/iomeshes.cpp (step 19C).
-//!
-//! Implements writeObjFile/readObjFile (text), writeBobjFile/readBobjFile
-//! (binary, gzip) and writeMdataUni/readMdataUni (UniMeshHeader, MD01).
-//!
-//! Upstream converts positions through the parent solver (dx, grid size):
-//! file position = (pos - gs*0.5) * dx on write, and the inverse on Bobj
-//! read. The Rust Mesh has no solver parent, so dx and gs are explicit
-//! parameters here. Obj read applies NO inverse transform (upstream
-//! asymmetry, preserved). Two more upstream quirks are preserved:
-//! Obj "vn" normals are parsed but discarded (upstream copies the node
-//! and never stores the normal back), and Bobj append is an error.
-//! Vortex-sheet extra Bobj blocks are not written; trailing bytes after
-//! the triangles are ignored on read, as upstream.
 
 use crate::fileio::{format_f32_g, UniMeshHeader};
 use crate::general::{Error, MuTime};
@@ -34,9 +20,6 @@ fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Read a gzip file's available decompressed prefix plus a clean-EOF
-/// flag (upstream gzreads into caller buffers; gzclose then reports
-/// stream errors). A missing file is Err (upstream: gzopen null).
 fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     let file = std::fs::File::open(path)
         .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
@@ -46,8 +29,6 @@ fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     Ok((buf, stream_ok))
 }
 
-/// Overlay a possibly-short payload prefix onto current mdata bytes,
-/// mirroring upstream gzread directly into the destination buffer.
 fn overlay_mdata<T: MdataCell>(data: &mut Vec<T>, payload: &[u8]) {
     let total = data.len() * T::DISK_BYTES_PER_ELEMENT;
     let n = payload.len().min(total);
@@ -69,17 +50,11 @@ fn obj_transform(p: Vec3, dx: Real, gs: Vec3i) -> Vec3 {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Obj (text)
-// ---------------------------------------------------------------------------
 
-/// Upstream: int writeObjFile(const string& name, Mesh* mesh);
-/// dx/gs mirror the upstream parent-solver normalization.
 pub fn write_obj_file(name: &str, mesh: &Mesh, dx: Real, gs: Vec3i) -> Result<(), Error> {
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeObjFile: can't open file '{}': {}", name, e)))?;
     let mut ofs = std::io::BufWriter::new(file);
-    // upstream writes via text-mode ofstream (CRLF on Windows)
     let nl = if cfg!(windows) { "\r\n" } else { "\n" };
     write!(ofs, "o MantaMesh{}", nl)
         .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
@@ -146,7 +121,6 @@ impl ObjStream {
         self.failed = true;
     }
     fn scan_float(&mut self) -> Option<f32> {
-        // longest valid strtod-style prefix at pos (caller skipped ws)
         let start = self.pos;
         let n = self.chars.len();
         let rest: String = self.chars[start..(start + 8).min(n)].iter().collect::<String>().to_ascii_lowercase();
@@ -249,15 +223,6 @@ fn atoi_cxx(s: &str) -> i32 {
     (if neg { -v } else { v }) as i32
 }
 
-/// Upstream: int readObjFile(const std::string& name, Mesh* mesh, bool append);
-/// Char-stream semantics mirror upstream operator>> extraction including
-/// its failbit behavior: a failed numeric extraction stores 0, later
-/// extractions become no-ops, and the read then ends with success (the
-/// partially built mesh is kept). Face tokens use atoi prefix parsing
-/// and are only re-read while the stream is good (a failed extraction
-/// reuses the previous face token, exactly like the C++ string).
-/// No inverse dx/gs transform on read (upstream asymmetry), and vn
-/// normals are parsed but discarded (upstream bug preserved).
 pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Error> {
     let content = std::fs::read_to_string(name)
         .map_err(|e| Error::new(format!("readObjFile: can't open file '{}': {}", name, e)))?;
@@ -278,10 +243,8 @@ pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Er
                 if mesh.num_nodes() == 0 {
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
-                // upstream copies the node and never stores the normal back
                 let _parsed = stream.parse3();
                 if cnt >= mesh.num_nodes() {
-                    // upstream indexes nodes(cnt) unchecked (UB); keep guard
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
                 cnt += 1;
@@ -319,9 +282,6 @@ pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Er
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Bobj (binary, gzip)
-// ---------------------------------------------------------------------------
 
 struct Cursor<'a> {
     data: &'a [u8],
@@ -329,8 +289,6 @@ struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
-    // upstream gzreads into zero-initialized locals: bytes past the
-    // available prefix stay zero (counts and floats alike)
     fn i32_partial(&mut self) -> i32 {
         let mut b = [0u8; 4];
         let avail = self.data.len().saturating_sub(self.pos);
@@ -357,9 +315,6 @@ fn push_f32(v: &mut Vec<u8>, x: Real) {
     v.extend_from_slice(&x.to_ne_bytes());
 }
 
-/// Upstream: int writeBobjFile(const string& name, Mesh* mesh);
-/// Recomputes vertex normals first (upstream), then writes vertices,
-/// normals and triangles in solver-normalized coordinates.
 pub fn write_bobj_file(name: &str, mesh: &mut Mesh, dx: Real, gs: Vec3i) -> Result<(), Error> {
     mesh.compute_vertex_normals();
     let mut data = Vec::new();
@@ -385,12 +340,6 @@ pub fn write_bobj_file(name: &str, mesh: &mut Mesh, dx: Real, gs: Vec3i) -> Resu
     write_gz_bytes(name, &data, "writeBobj")
 }
 
-/// Upstream: int readBobjFile(const string& name, Mesh* mesh, bool append);
-/// Append is not implemented upstream (error), preserved here. All
-/// gzreads are unchecked upstream: a short stream partially fills the
-/// mesh (zero-padded counts/positions) and still returns success
-/// (gzclose result); extra normals beyond the vertex count are read
-/// and discarded (upstream writes them out of bounds).
 pub fn read_bobj_file(name: &str, mesh: &mut Mesh, append: bool, dx: Real, gs: Vec3i) -> Result<(), Error> {
     if append {
         return Err(Error::new("readBobj: append not yet implemented!"));
@@ -435,13 +384,7 @@ pub fn read_bobj_file(name: &str, mesh: &mut Mesh, append: bool, dx: Real, gs: V
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Mdata Uni (MD01)
-// ---------------------------------------------------------------------------
 
-/// Disk serialization contract for mesh data. Note the f64 case: upstream
-/// double-precision builds store single-precision floats on disk
-/// (mdataConvertWrite<double>), so DISK_BYTES_PER_ELEMENT is 4 for f64.
 pub trait MdataCell: Sized + Clone + Default {
     const DISK_BYTES_PER_ELEMENT: usize;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>);
@@ -522,9 +465,6 @@ impl MdataCell for Vec3 {
     }
 }
 
-/// Upstream: template <class T> int writeMdataUni(const std::string& name, MeshDataImpl<T>* mdata);
-/// elementType is always 1 (upstream). dimX/dimY/dimZ are left 0 here;
-/// upstream leaves them unundefined and its reader ignores them.
 pub fn write_mdata_uni<T: MdataCell>(name: &str, mdata: &MeshDataImpl<T>) -> Result<(), Error> {
     let head = UniMeshHeader::new(mdata.data.len() as i32, 0, 0, 0, 1, T::DISK_BYTES_PER_ELEMENT as i32, [0u8; 256], MuTime::new().time);
     let mut data = b"MD01".to_vec();
@@ -533,11 +473,6 @@ pub fn write_mdata_uni<T: MdataCell>(name: &str, mdata: &MeshDataImpl<T>) -> Res
     write_gz_bytes(name, &data, "writeMdataUni")
 }
 
-/// Upstream: template <class T> int readMdataUni(const std::string& name, MeshDataImpl<T>* mdata);
-/// Upstream resizes first, then asserts type, then gzreads and asserts
-/// the count: a wrong-type file leaves the resized data behind, a short
-/// payload partially fills it, and a non-MD01 ID is a silent no-op
-/// success (only the MD01 branch below runs).
 pub fn read_mdata_uni<T: MdataCell>(name: &str, mdata: &mut MeshDataImpl<T>) -> Result<(), Error> {
     let (data, stream_ok) = read_gz_available(name, "readMdataUni")?;
     if data.len() >= 4 && data[0..4] == *b"MD01" {
@@ -601,7 +536,6 @@ mod tests {
         assert_eq!(dst.num_tris(), 4);
         for i in 0..4 {
             assert_eq!(dst.nodes[i].pos, src.nodes[i].pos);
-            // upstream bug: vn normals are read but discarded
             assert_eq!(dst.nodes[i].normal, Vec3::ZERO);
         }
         for t in 0..4 {
@@ -643,7 +577,6 @@ mod tests {
         assert_eq!(m.nodes[2].pos, Vec3::new(7.0, 8.0, 9.0));
         assert_eq!(m.tris[0].c, [0, 1, 2]);
         assert_eq!(m.nodes[0].normal, Vec3::ZERO);
-        // append: face indices are offset by the existing node count
         let path2 = temp_path("mantarust_mesh_fixture2.obj");
         std::fs::write(&path2, "v 10 10 10\nf 1 1 1\n").unwrap();
         read_obj_file(&path2, &mut m, true).unwrap();
@@ -655,8 +588,6 @@ mod tests {
 
     #[test]
     fn obj_args_across_lines() {
-        // upstream operator>> reads arguments across line boundaries;
-        // the rest of the last consumed line is then discarded
         let path = temp_path("mantarust_mesh_wrapped.obj");
         std::fs::write(&path, "v 1\n2 3\nf 1 1\n1\n").unwrap();
         let mut m = Mesh::new();
@@ -695,8 +626,6 @@ mod tests {
 
     #[test]
     fn bobj_fixture_layout() {
-        // hand-built upstream layout: counts, file-space positions,
-        // normals, triangle indices (all gzip compressed)
         let mut data = Vec::new();
         push_i32(&mut data, 3);
         for p in [(0.0f32, 0.0f32, 0.0f32), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)] {
@@ -776,8 +705,6 @@ mod tests {
 
     #[test]
     fn mdata_f64_roundtrip_via_disk_f32() {
-        // upstream double builds convert f64 -> f32 on disk and back;
-        // dyadic values are exact in f32, so the roundtrip is lossless
         let src = MeshDataImpl::<f64>::from_data(vec![0.5, -2.5, 123456.0, 0.125]);
         let path = temp_path("mantarust_mdata_f64.gz");
         write_mdata_uni(&path, &src).unwrap();

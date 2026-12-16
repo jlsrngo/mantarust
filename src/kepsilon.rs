@@ -1,6 +1,3 @@
-//! Port of upstream source/plugin/kepsilon.cpp.
-//! Deviations: dt explicit (upstream solver parent); FillInBoundary is
-//! a local Vec3 helper (upstream commonkernels.h kernel, sequential).
 
 use crate::commonkernels::{get_centered_kernel, get_component, laplace_op, set_component};
 use crate::general::clamp as scalar_clamp;
@@ -8,31 +5,20 @@ use crate::grid::{FlagGrid, RealGrid, VecGrid};
 use crate::kernel;
 use crate::vectorbase::{Real, Vec3};
 
-/// Upstream keCmu.
 pub const KE_CMU: Real = 0.09;
-/// Upstream keC1.
 pub const KE_C1: Real = 1.44;
-/// Upstream keC2.
 pub const KE_C2: Real = 1.92;
-/// Upstream keS1.
 pub const KE_S1: Real = 1.0;
-/// Upstream keS2.
 pub const KE_S2: Real = 1.3;
-/// Upstream keU0.
 pub const KE_U0: Real = 1.0;
-/// Upstream keImin.
 pub const KE_IMIN: Real = 2e-3;
-/// Upstream keImax.
 pub const KE_IMAX: Real = 1.0;
-/// Upstream keNuMin.
 pub const KE_NU_MIN: Real = 1e-3;
-/// Upstream keNuMax.
 pub const KE_NU_MAX: Real = 5.0;
 
 fn min_k() -> Real { 1.5 * KE_U0 * KE_U0 * KE_IMIN * KE_IMIN }
 fn max_k() -> Real { 1.5 * KE_U0 * KE_U0 * KE_IMAX * KE_IMAX }
 
-/// Upstream KnTurbulenceClamp kernel (idx).
 pub fn kn_turbulence_clamp(kgrid: &mut RealGrid, egrid: &mut RealGrid, min_k: Real, max_k: Real, min_nu: Real, max_nu: Real) {
     for idx in 0..kgrid.len() {
         let mut eps = egrid.data()[idx];
@@ -49,7 +35,6 @@ pub fn kn_turbulence_clamp(kgrid: &mut RealGrid, egrid: &mut RealGrid, min_k: Re
     }
 }
 
-/// Upstream FillInBoundary kernel for Vec3 grids (commonkernels.h).
 pub fn fill_in_boundary_vec3(grid: &mut VecGrid) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -62,7 +47,6 @@ pub fn fill_in_boundary_vec3(grid: &mut VecGrid) {
     }
 }
 
-/// Upstream KnComputeProduction kernel (bnd=1).
 pub fn kn_compute_production(vel: &VecGrid, vel_center: &VecGrid, ke: &RealGrid, eps: &RealGrid, prod: &mut RealGrid, nu_t: &mut RealGrid, strain: Option<&mut RealGrid>, pscale: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     let mut strain = strain;
@@ -91,7 +75,6 @@ pub fn kn_compute_production(vel: &VecGrid, vel_center: &VecGrid, ke: &RealGrid,
     }
 }
 
-/// Upstream KEpsilonComputeProduction.
 pub fn kepsilon_compute_production(vel: &VecGrid, k: &mut RealGrid, eps: &mut RealGrid, prod: &mut RealGrid, nu_t: &mut RealGrid, strain: Option<&mut RealGrid>, pscale: Real) {
     let mut vcenter = VecGrid::new(k.get_size(), k.is_3d());
     get_centered_kernel(&mut vcenter, vel);
@@ -100,7 +83,6 @@ pub fn kepsilon_compute_production(vel: &VecGrid, k: &mut RealGrid, eps: &mut Re
     kn_compute_production(vel, &vcenter, k, eps, prod, nu_t, strain, pscale);
 }
 
-/// Upstream KnAddTurbulenceSource kernel (idx).
 pub fn kn_add_turbulence_source(kgrid: &mut RealGrid, egrid: &mut RealGrid, pgrid: &RealGrid, dt: Real) {
     for idx in 0..kgrid.len() {
         let eps = egrid.data()[idx];
@@ -115,13 +97,11 @@ pub fn kn_add_turbulence_source(kgrid: &mut RealGrid, egrid: &mut RealGrid, pgri
     }
 }
 
-/// Upstream KEpsilonSources (dt explicit).
 pub fn kepsilon_sources(k: &mut RealGrid, eps: &mut RealGrid, prod: &RealGrid, dt: Real) {
     kn_add_turbulence_source(k, eps, prod, dt);
     kn_turbulence_clamp(k, eps, min_k(), max_k(), KE_NU_MIN, KE_NU_MAX);
 }
 
-/// Upstream KEpsilonBcs.
 pub fn kepsilon_bcs(flags: &FlagGrid, k: &mut RealGrid, eps: &mut RealGrid, intensity: Real, nu: Real, fill_area: bool) {
     let vk = 1.5 * KE_U0 * KE_U0 * intensity * intensity;
     let ve = KE_CMU * vk * vk / nu;
@@ -133,14 +113,12 @@ pub fn kepsilon_bcs(flags: &FlagGrid, k: &mut RealGrid, eps: &mut RealGrid, inte
     }
 }
 
-/// Upstream ApplyGradDiff.
 pub fn apply_grad_diff(grid: &RealGrid, res: &mut RealGrid, nu: &RealGrid, dt: Real, sigma: Real) {
     laplace_op(res, grid);
     res.mult(nu);
     res.mult_const(dt / sigma);
 }
 
-/// Upstream KEpsilonGradientDiffusion (dt explicit).
 pub fn kepsilon_gradient_diffusion(k: &mut RealGrid, eps: &mut RealGrid, nu_t: &RealGrid, sigma_u: Real, vel: Option<&mut VecGrid>, dt: Real) {
     let mut res = RealGrid::new(k.get_size(), k.is_3d());
     apply_grad_diff(k, &mut res, nu_t, dt, KE_S1);
@@ -201,13 +179,11 @@ mod tests {
         assert!((prod[(4, 4, 4)] - 0.54).abs() < 1e-6, "{}", prod[(4, 4, 4)]);
         assert!((nu_t[(4, 4, 4)] - 0.09).abs() < 1e-7);
         assert!((strain[(4, 4, 4)] - 3.0f32.sqrt()).abs() < 1e-6);
-        // eps == 0 branch
         eps.set_const(0.0);
         kn_compute_production(&vel, &vc, &ke, &eps, &mut prod, &mut nu_t, Some(&mut strain), 1.0);
         assert_eq!(prod[(4, 4, 4)], 0.0);
         assert_eq!(nu_t[(4, 4, 4)], 0.0);
         assert_eq!(strain[(4, 4, 4)], 0.0);
-        // wrapper (clamp is a no-op for these values)
         eps.set_const(1.0);
         let (mut prod2, mut nu2) = (RealGrid::new(size, true), RealGrid::new(size, true));
         kepsilon_compute_production(&vel, &mut ke, &mut eps, &mut prod2, &mut nu2, None, 1.0);
@@ -223,14 +199,12 @@ mod tests {
         kn_add_turbulence_source(&mut k, &mut e, &p, 0.1);
         assert!((k[(1, 1, 1)] - 1.1).abs() < 1e-6);
         assert!((e[(1, 1, 1)] - 2.096).abs() < 1e-6, "{}", e[(1, 1, 1)]);
-        // ke<=0 pre-clamp and newEps<=0 clamp
         k.set_const(0.0);
         e.set_const(1.0);
         p.set_const(1.0);
         kn_add_turbulence_source(&mut k, &mut e, &p, 1.0);
         assert!((k[(1, 1, 1)] - 0.001).abs() < 1e-7);
         assert_eq!(e[(1, 1, 1)], 1e-4);
-        // wrapper incl. clamp
         k.set_const(1.0);
         e.set_const(2.0);
         p.set_const(3.0);
@@ -251,7 +225,6 @@ mod tests {
         assert_eq!(k[(3, 4, 4)], 0.0);
         kepsilon_bcs(&flags, &mut k, &mut e, 0.1, 0.09, true);
         assert!((k[(3, 4, 4)] - 0.015).abs() < 1e-9);
-        // gradient diffusion on k = x^2: laplace = 2, res = 2*0.5*0.1/1 = 0.1
         let mut kk = RealGrid::new(size, true);
         for kk_k in 0..9 { for j in 0..9 { for i in 0..9 {
             kk.set(i, j, kk_k, (i * i) as Real);

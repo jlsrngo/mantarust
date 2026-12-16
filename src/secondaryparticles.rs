@@ -1,8 +1,3 @@
-//! Port of upstream source/plugin/secondaryparticles.cpp.
-//! Deviations: dt/dx explicit (upstream solver parent); invalid mode
-//! returns Error (upstream throws); debugGridInfo drops frame number
-//! and returns stats; sample kernels' static RandomStream(9832)s are
-//! thread_locals; pdata vectors are grown on demand when spawning.
 
 use crate::commonkernels::gradient_op;
 use crate::general::Error;
@@ -21,12 +16,10 @@ thread_local! {
 fn normalized(mut v: Vec3) -> Vec3 { normalize(&mut v); v }
 fn trunc3(p: Vec3) -> Vec3i { Vec3i::new(p.x as i32, p.y as i32, p.z as i32) }
 
-/// Upstream clampPotential.
 pub fn clamp_potential(potential: Real, tau_min: Real, tau_max: Real) -> Real {
     (potential.min(tau_max) - potential.min(tau_min)) / (tau_max - tau_min)
 }
 
-/// Upstream cubicSpline.
 pub fn cubic_spline(h: Real, l: Real, dim: i32) -> Real {
     let (h2, h3) = (h * h, h * h * h);
     let c = [
@@ -46,7 +39,6 @@ pub fn cubic_spline(h: Real, l: Real, dim: i32) -> Real {
     }
 }
 
-/// Upstream knFlipComputeSecondaryParticlePotentials kernel (bnd=radius).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_compute_secondary_particle_potentials(pot_ta: &mut RealGrid, pot_wc: &mut RealGrid, pot_ke: &mut RealGrid, neighbor_ratio: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, normal: &VecGrid, radius: i32, tau_min_ta: Real, tau_max_ta: Real, tau_min_wc: Real, tau_max_wc: Real, tau_min_ke: Real, tau_max_ke: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -92,7 +84,6 @@ pub fn kn_flip_compute_secondary_particle_potentials(pot_ta: &mut RealGrid, pot_
     }
 }
 
-/// Upstream flipComputeSecondaryParticlePotentials.
 #[allow(clippy::too_many_arguments)]
 pub fn flip_compute_secondary_particle_potentials(pot_ta: &mut RealGrid, pot_wc: &mut RealGrid, pot_ke: &mut RealGrid, neighbor_ratio: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, normal: &mut VecGrid, phi: &RealGrid, radius: i32, tau_min_ta: Real, tau_max_ta: Real, tau_min_wc: Real, tau_max_wc: Real, tau_min_ke: Real, tau_max_ke: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     pot_ta.clear();
@@ -109,7 +100,6 @@ fn ensure_len<T: Default>(pd: &mut ParticleDataImpl<T>, idx: usize) {
     }
 }
 
-/// Upstream knFlipSampleSecondaryParticlesMoreCylinders kernel.
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_sample_secondary_particles_more_cylinders(flags: &FlagGrid, v: &VecGrid, pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, l_min: Real, l_max: Real, pot_ta: &RealGrid, pot_wc: &RealGrid, pot_ke: &RealGrid, neighbor_ratio: &RealGrid, c_s: Real, c_b: Real, k_ta: Real, k_wc: Real, dt: Real, itype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -162,7 +152,6 @@ pub fn kn_flip_sample_secondary_particles_more_cylinders(flags: &FlagGrid, v: &V
     });
 }
 
-/// Upstream knFlipSampleSecondaryParticles kernel.
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_sample_secondary_particles(flags: &FlagGrid, v: &VecGrid, pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, l_min: Real, l_max: Real, pot_ta: &RealGrid, pot_wc: &RealGrid, pot_ke: &RealGrid, neighbor_ratio: &RealGrid, c_s: Real, c_b: Real, k_ta: Real, k_wc: Real, dt: Real, itype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -201,7 +190,6 @@ pub fn kn_flip_sample_secondary_particles(flags: &FlagGrid, v: &VecGrid, pts_sec
     });
 }
 
-/// Upstream flipSampleSecondaryParticles (dt explicit, must be > 0).
 #[allow(clippy::too_many_arguments)]
 pub fn flip_sample_secondary_particles(mode: &str, flags: &FlagGrid, v: &VecGrid, pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, l_min: Real, l_max: Real, pot_ta: &RealGrid, pot_wc: &RealGrid, pot_ke: &RealGrid, neighbor_ratio: &RealGrid, c_s: Real, c_b: Real, k_ta: Real, k_wc: Real, dt: Real, itype: i32) -> Result<(), Error> {
     if mode == "single" {
@@ -231,7 +219,6 @@ fn set_branch_flag(parts: &mut BasicParticleSystem, idx: usize, on: i32, off1: i
     parts.set_status(idx as i64, (cur | on) & !(off1 | off2));
 }
 
-/// Upstream knFlipUpdateSecondaryParticlesLinear kernel (pts).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_update_secondary_particles_linear(pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, f_sec: &ParticleDataImpl<Vec3>, flags: &FlagGrid, v: &VecGrid, neighbor_ratio: &RealGrid, gravity: Vec3, k_b: Real, k_d: Real, c_s: Real, c_b: Real, dt: Real, exclude: i32, antitunneling: i32) {
     for idx in 0..pts_sec.size() as usize {
@@ -278,7 +265,6 @@ pub fn kn_flip_update_secondary_particles_linear(pts_sec: &mut BasicParticleSyst
     }
 }
 
-/// Upstream knFlipUpdateSecondaryParticlesCubic kernel (pts).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_update_secondary_particles_cubic(pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, f_sec: &ParticleDataImpl<Vec3>, flags: &FlagGrid, v: &VecGrid, neighbor_ratio: &RealGrid, radius: i32, gravity: Vec3, k_b: Real, k_d: Real, c_s: Real, c_b: Real, dt: Real, exclude: i32, antitunneling: i32, itype: i32) {
     let is3 = flags.is_3d();
@@ -345,7 +331,6 @@ pub fn kn_flip_update_secondary_particles_cubic(pts_sec: &mut BasicParticleSyste
     }
 }
 
-/// Upstream flipUpdateSecondaryParticles (dt/dx explicit; scale=true divides gravity by dx).
 #[allow(clippy::too_many_arguments)]
 pub fn flip_update_secondary_particles(mode: &str, pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, f_sec: &ParticleDataImpl<Vec3>, flags: &FlagGrid, v: &VecGrid, neighbor_ratio: &RealGrid, radius: i32, gravity: Vec3, k_b: Real, k_d: Real, c_s: Real, c_b: Real, dt: Real, scale: bool, dx: Real, exclude: i32, antitunneling: i32, itype: i32) -> Result<(), Error> {
     let grid_scale = if scale { dx } else { 1.0 };
@@ -361,7 +346,6 @@ pub fn flip_update_secondary_particles(mode: &str, pts_sec: &mut BasicParticleSy
     Ok(())
 }
 
-/// Upstream knFlipDeleteParticlesInObstacle kernel (pts).
 pub fn kn_flip_delete_particles_in_obstacle(pts: &mut BasicParticleSystem, flags: &FlagGrid) {
     for idx in 0..pts.size() as usize {
         if !pts.is_active(idx as i64) { continue; }
@@ -377,13 +361,11 @@ pub fn kn_flip_delete_particles_in_obstacle(pts: &mut BasicParticleSystem, flags
         }
     }
 }
-/// Upstream flipDeleteParticlesInObstacle.
 pub fn flip_delete_particles_in_obstacle(pts: &mut BasicParticleSystem, flags: &FlagGrid) {
     kn_flip_delete_particles_in_obstacle(pts, flags);
     pts.do_compress();
 }
 
-/// Upstream debugGridInfo stats (frame number dropped; printed via debMsg).
 #[derive(Debug, Default)]
 pub struct GridInfo {
     pub count_fluid: i32,
@@ -405,13 +387,11 @@ pub fn debug_grid_info(flags: &FlagGrid, grid: &RealGrid, name: &str, itype: i32
         if gv > info.max { info.max = gv; }
     }
     info.avg = info.sum / (info.count_fluid as Real).max(1.0);
-    // upstream divides total sum (not positive sum) here — kept faithful
     info.avg_larger_zero = info.sum / (info.count_larger_zero as Real).max(1.0);
     crate::deb_msg!(1, "Grid {} countFluid {} countLargerZero {} sum {} avg {} avgLargerZero {} max {}", name, info.count_fluid, info.count_larger_zero, info.sum, info.avg, info.avg_larger_zero, info.max);
     info
 }
 
-/// Upstream knSetFlagsFromLevelset kernel (idx).
 pub fn kn_set_flags_from_levelset(flags: &mut FlagGrid, phi: &RealGrid, exclude: i32, itype: i32) {
     for idx in 0..flags.len() {
         if phi.data()[idx] < 0.0 && flags.data()[idx] & exclude == 0 {
@@ -419,12 +399,10 @@ pub fn kn_set_flags_from_levelset(flags: &mut FlagGrid, phi: &RealGrid, exclude:
         }
     }
 }
-/// Upstream setFlagsFromLevelset.
 pub fn set_flags_from_levelset(flags: &mut FlagGrid, phi: &RealGrid, exclude: i32, itype: i32) {
     kn_set_flags_from_levelset(flags, phi, exclude, itype);
 }
 
-/// Upstream knSetMACFromLevelset kernel.
 pub fn kn_set_mac_from_levelset(v: &mut VecGrid, phi: &RealGrid, c: Vec3) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -433,12 +411,10 @@ pub fn kn_set_mac_from_levelset(v: &mut VecGrid, phi: &RealGrid, c: Vec3) {
         }
     }
 }
-/// Upstream setMACFromLevelset.
 pub fn set_mac_from_levelset(v: &mut VecGrid, phi: &RealGrid, c: Vec3) {
     kn_set_mac_from_levelset(v, phi, c);
 }
 
-/// Upstream knFlipComputePotentialTrappedAir kernel (legacy, bnd=1).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_compute_potential_trapped_air(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, radius: i32, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -463,13 +439,11 @@ pub fn kn_flip_compute_potential_trapped_air(pot: &mut RealGrid, flags: &FlagGri
         pot.set(i, j, k, clamp_potential(vdiff, tau_min, tau_max));
     }
 }
-/// Upstream flipComputePotentialTrappedAir (legacy).
 pub fn flip_compute_potential_trapped_air(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, radius: i32, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     pot.clear();
     kn_flip_compute_potential_trapped_air(pot, flags, v, radius, tau_min, tau_max, scale_from_manta, itype, jtype);
 }
 
-/// Upstream knFlipComputePotentialKineticEnergy kernel (legacy).
 pub fn kn_flip_compute_potential_kinetic_energy(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -479,13 +453,11 @@ pub fn kn_flip_compute_potential_kinetic_energy(pot: &mut RealGrid, flags: &Flag
         pot.set(i, j, k, clamp_potential(ek, tau_min, tau_max));
     }
 }
-/// Upstream flipComputePotentialKineticEnergy (legacy).
 pub fn flip_compute_potential_kinetic_energy(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32) {
     pot.clear();
     kn_flip_compute_potential_kinetic_energy(pot, flags, v, tau_min, tau_max, scale_from_manta, itype);
 }
 
-/// Upstream knFlipComputePotentialWaveCrest kernel (legacy, bnd=1; raw normal).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_compute_potential_wave_crest(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, radius: i32, normal: &VecGrid, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -516,26 +488,22 @@ pub fn kn_flip_compute_potential_wave_crest(pot: &mut RealGrid, flags: &FlagGrid
         }
     }
 }
-/// Upstream flipComputePotentialWaveCrest (legacy).
 pub fn flip_compute_potential_wave_crest(pot: &mut RealGrid, flags: &FlagGrid, v: &VecGrid, radius: i32, normal: &VecGrid, tau_min: Real, tau_max: Real, scale_from_manta: Real, itype: i32, jtype: i32) {
     pot.clear();
     kn_flip_compute_potential_wave_crest(pot, flags, v, radius, normal, tau_min, tau_max, scale_from_manta, itype, jtype);
 }
 
-/// Upstream knFlipComputeSurfaceNormals kernel (idx).
 pub fn kn_flip_compute_surface_normals(normal: &mut VecGrid, _phi: &RealGrid) {
     for idx in 0..normal.len() {
         let nv = normalized(normal.data()[idx]);
         normal.data_mut()[idx] = nv;
     }
 }
-/// Upstream flipComputeSurfaceNormals (legacy).
 pub fn flip_compute_surface_normals(normal: &mut VecGrid, phi: &RealGrid) {
     gradient_op(normal, phi);
     kn_flip_compute_surface_normals(normal, phi);
 }
 
-/// Upstream knFlipUpdateNeighborRatio kernel (legacy, bnd=1).
 pub fn kn_flip_update_neighbor_ratio(flags: &FlagGrid, neighbor_ratio: &mut RealGrid, radius: i32, itype: i32, jtype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -557,7 +525,6 @@ pub fn kn_flip_update_neighbor_ratio(flags: &FlagGrid, neighbor_ratio: &mut Real
         neighbor_ratio.set(i, j, k, count_fluid as Real / count_max_fluid as Real);
     }
 }
-/// Upstream flipUpdateNeighborRatio (legacy).
 pub fn flip_update_neighbor_ratio(flags: &FlagGrid, neighbor_ratio: &mut RealGrid, radius: i32, itype: i32, jtype: i32) {
     neighbor_ratio.clear();
     kn_flip_update_neighbor_ratio(flags, neighbor_ratio, radius, itype, jtype);
@@ -626,7 +593,6 @@ mod tests {
             assert!(v_sec.data[i as usize].is_valid());
         }
         assert!(flip_sample_secondary_particles("bogus", &flags, &vel, &mut pts, &mut v_sec, &mut l_sec, 0.0, 3.0, &pot_ta, &pot_wc, &pot_ke, &ratio, 0.5, 0.9, 1.0, 1.0, 1.0, TYPE_FLUID).is_err());
-        // multiple: 8 sub-cylinders per cell, bubble ratio
         let size3 = Vec3i::new(3, 3, 3);
         let flags3 = fluid_flags(size3);
         let vel3 = VecGrid::mac_new(size3, true);
@@ -659,7 +625,6 @@ mod tests {
 
     #[test] fn update_linear_branches_exact() {
         let grav = Vec3::new(0.0, -10.0, 0.0);
-        // spray
         let (_s, flags, vel, ratio, mut pts, mut v_sec, mut l_sec, f_sec) = update_setup(0.0, Vec3::ZERO, Vec3::new(4.5, 4.5, 4.5));
         flip_update_secondary_particles("linear", &mut pts, &mut v_sec, &mut l_sec, &f_sec, &flags, &vel, &ratio, 1, grav, 1.0, 1.0, 0.5, 0.9, 0.1, false, 1.0, PTRACER, 0, TYPE_FLUID).unwrap();
         assert_eq!(pts.size(), 1);
@@ -667,19 +632,16 @@ mod tests {
         assert!(norm(v_sec.data[0] - Vec3::new(0.0, -1.0, 0.0)) < 1e-6, "{:?}", v_sec.data[0]);
         assert!(norm(pts.get_pos(0) - Vec3::new(4.5, 4.4, 4.5)) < 1e-6, "{:?}", pts.get_pos(0));
         assert!((l_sec.data[0] - 9.9).abs() < 1e-6);
-        // bubble
         let (_s, flags, vel, ratio, mut pts, mut v_sec, mut l_sec, f_sec) = update_setup(1.0, Vec3::new(2.0, 0.0, 0.0), Vec3::new(4.5, 4.5, 4.5));
         flip_update_secondary_particles("linear", &mut pts, &mut v_sec, &mut l_sec, &f_sec, &flags, &vel, &ratio, 1, grav, 1.0, 1.0, 0.5, 0.9, 0.1, false, 1.0, PTRACER, 0, TYPE_FLUID).unwrap();
         assert_eq!(pts.data[0].flag_part(), PB);
         assert!(norm(v_sec.data[0] - Vec3::new(2.0, 1.0, 0.0)) < 1e-5, "{:?}", v_sec.data[0]);
         assert!(norm(pts.get_pos(0) - Vec3::new(4.7, 4.6, 4.5)) < 1e-5, "{:?}", pts.get_pos(0));
-        // foam
         let (_s, flags, vel, ratio, mut pts, mut v_sec, mut l_sec, f_sec) = update_setup(0.7, Vec3::new(2.0, 0.0, 0.0), Vec3::new(4.5, 4.5, 4.5));
         flip_update_secondary_particles("linear", &mut pts, &mut v_sec, &mut l_sec, &f_sec, &flags, &vel, &ratio, 1, grav, 1.0, 1.0, 0.5, 0.9, 0.1, false, 1.0, PTRACER, 0, TYPE_FLUID).unwrap();
         assert_eq!(pts.data[0].flag_part(), PF);
         assert_eq!(v_sec.data[0], Vec3::ZERO);
         assert!(norm(pts.get_pos(0) - Vec3::new(4.7, 4.5, 4.5)) < 1e-6, "{:?}", pts.get_pos(0));
-        // lifetime expiry and out-of-bounds kill
         let (_s, flags, vel, ratio, mut pts, mut v_sec, mut l_sec, f_sec) = update_setup(0.0, Vec3::ZERO, Vec3::new(4.5, 4.5, 4.5));
         l_sec.data[0] = 0.05;
         flip_update_secondary_particles("linear", &mut pts, &mut v_sec, &mut l_sec, &f_sec, &flags, &vel, &ratio, 1, grav, 1.0, 1.0, 0.5, 0.9, 0.1, false, 1.0, PTRACER, 0, TYPE_FLUID).unwrap();
@@ -712,7 +674,6 @@ mod tests {
         flip_delete_particles_in_obstacle(&mut pts, &flags);
         assert_eq!(pts.size(), 1);
         assert_eq!(pts.get_pos(0), Vec3::new(3.5, 4.5, 4.5));
-        // setFlagsFromLevelset
         let mut flags2 = FlagGrid::flag_new(size, true);
         flags2.set_const(TYPE_EMPTY);
         flags2.set(4, 4, 4, TYPE_OBSTACLE);
@@ -721,7 +682,6 @@ mod tests {
         set_flags_from_levelset(&mut flags2, &phi, TYPE_OBSTACLE, TYPE_FLUID);
         assert_eq!(flags2[(3, 4, 4)], TYPE_FLUID);
         assert_eq!(flags2[(4, 4, 4)], TYPE_OBSTACLE);
-        // setMACFromLevelset
         let mut phi2 = RealGrid::new(size, true);
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             phi2.set(i, j, k, i as Real + 0.5 - 4.5);
@@ -730,14 +690,12 @@ mod tests {
         set_mac_from_levelset(&mut vel, &phi2, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(vel[(5, 4, 4)], Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(vel[(4, 4, 4)], Vec3::ZERO);
-        // legacy neighbor ratio: 24 fluid of 25 counted (1 obstacle excluded)
         let mut flags3 = fluid_flags(size);
         flags3.set(3, 4, 4, TYPE_EMPTY);
         flags3.set(5, 4, 4, TYPE_OBSTACLE);
         let mut ratio = RealGrid::new(size, true);
         flip_update_neighbor_ratio(&flags3, &mut ratio, 1, TYPE_FLUID, TYPE_OBSTACLE);
         assert!((ratio[(4, 4, 4)] - 0.96).abs() < 1e-6, "{}", ratio[(4, 4, 4)]);
-        // legacy kinetic energy (kernel has no bnd upstream: restrict to interior fluid cells)
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             if i == 0 || j == 0 || k == 0 || i == 8 || j == 8 || k == 8 { flags3.set(i, j, k, TYPE_EMPTY); }
         } } }
@@ -746,7 +704,6 @@ mod tests {
         let mut pot = RealGrid::new(size, true);
         flip_compute_potential_kinetic_energy(&mut pot, &flags3, &velc, 0.0, 125.0, 1.0, TYPE_FLUID);
         assert_eq!(pot[(4, 4, 4)], 0.5);
-        // debug grid info on const 2.0 over interior fluid cells (7^3=343)
         let mut grid = RealGrid::new(size, true);
         grid.set_const(2.0);
         let info = debug_grid_info(&flags, &grid, "test", TYPE_FLUID);

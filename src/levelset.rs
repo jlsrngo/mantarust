@@ -1,22 +1,13 @@
-//! Port of upstream source/levelset.h + levelset.cpp.
-//! LevelsetGrid is Grid<Real> with type marker TypeLevelset|TypeReal (17);
-//! levelset_new() constructs it, methods are inherent on Grid<Real> with
-//! levelset-specific names. createMesh() is deferred to the mesh +
-//! marching-cubes step (upstream includes mesh.h/mcubes.h). Also ports
-//! FlagGrid::updateFromLevelset (deferred from grid step 5e).
 
 use crate::fastmarch::{FastMarch, FLAG_INITED};
 use crate::grid::{cell_type::*, FlagGrid, Grid, RealGrid, VecGrid};
 use crate::kernel;
 use crate::vectorbase::{Real, Vec3i};
 
-/// Upstream neighbours order in levelset.cpp.
 const NEIGHBORS: [(i32, i32, i32); 6] = [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)];
 
-/// Upstream LevelsetGrid::invalidTimeValue() (= FastMarch InvalidTime).
 pub const fn invalid_time_value() -> Real { -1000.0 }
 
-/// Upstream LevelsetGrid(parent, show): Real grid, type TypeLevelset|TypeReal.
 pub fn levelset_new(size: Vec3i, is_3d: bool) -> RealGrid {
     let mut g = RealGrid::new(size, is_3d);
     g.base_mut().set_type(17);
@@ -55,12 +46,10 @@ fn set_uninitialized(flags: &FlagGrid, fm_flags: &Grid<i32>, phi: &mut RealGrid,
 }
 
 impl Grid<Real> {
-    /// Upstream LevelsetGrid::join (KnJoin: cellwise min).
     pub fn join_levelset(&mut self, o: &RealGrid) {
         assert_eq!(o.len(), self.len());
         for idx in 0..self.len() { let v = o.data()[idx]; if v < self.data()[idx] { self.data_mut()[idx] = v; } }
     }
-    /// Upstream LevelsetGrid::subtract (does not preserve SDF).
     pub fn subtract_levelset(&mut self, o: &RealGrid, flags: Option<&FlagGrid>, subtract_type: i32) {
         assert_eq!(o.len(), self.len());
         for idx in 0..self.len() {
@@ -68,18 +57,15 @@ impl Grid<Real> {
             if o.data()[idx] < 0.0 { self.data_mut()[idx] = -o.data()[idx]; }
         }
     }
-    /// Upstream LevelsetGrid::initFromFlags (+/-0.5 heaviside).
     pub fn init_from_flags(&mut self, flags: &FlagGrid, ignore_walls: bool) {
         assert_eq!(flags.len(), self.len());
         for idx in 0..self.len() {
             self.data_mut()[idx] = if flags.is_fluid_idx(idx as crate::general::IndexInt) || (ignore_walls && flags.is_obstacle_idx(idx as crate::general::IndexInt)) { -0.5 } else { 0.5 };
         }
     }
-    /// Upstream LevelsetGrid::reinitMarching (defaults maxTime=4, correctOuterLayer=true, obstacleType=TypeObstacle).
     pub fn reinit_marching(&mut self, flags: &FlagGrid, max_time: Real, vel_transport: Option<&mut VecGrid>, ignore_walls: bool, correct_outer_layer: bool, obstacle_type: i32) {
         do_reinit_march(self, flags, max_time, vel_transport, ignore_walls, correct_outer_layer, obstacle_type);
     }
-    /// Upstream LevelsetGrid::fillHoles(maxDepth=10, boundaryWidth=1).
     pub fn fill_holes(&mut self, max_depth: usize, boundary_width: i32) {
         let (sx, sy, sz) = (self.get_size_x(), self.get_size_y(), self.get_size_z());
         for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, self.is_3d(), boundary_width) {
@@ -133,7 +119,6 @@ fn do_reinit_march(phi: &mut RealGrid, flags: &FlagGrid, max_time: Real, vel_tra
     let dim = if phi.is_3d() { 3 } else { 2 };
     let size = phi.get_size();
     let mut fm_flags = Grid::<i32>::new(size, phi.is_3d());
-    // --- march inside ---
     init_fm_in(flags, &mut fm_flags, phi, ignore_walls, obstacle_type);
     {
         let mut march_in = FastMarch::new(flags, &mut fm_flags, phi, max_time, -1, None);
@@ -158,7 +143,6 @@ fn do_reinit_march(phi: &mut RealGrid, flags: &FlagGrid, max_time: Real, vel_tra
     }
     set_uninitialized(flags, &fm_flags, phi, -max_time - 1.0, ignore_walls, obstacle_type);
     init_fm_out(flags, &mut fm_flags, phi, ignore_walls, obstacle_type);
-    // --- march outside ---
     {
         let mut march_out = FastMarch::new(flags, &mut fm_flags, phi, max_time, 1, vel_transport);
         if correct_outer_layer {
@@ -199,7 +183,6 @@ fn do_reinit_march(phi: &mut RealGrid, flags: &FlagGrid, max_time: Real, vel_tra
 }
 
 impl Grid<i32> {
-    /// Upstream FlagGrid::updateFromLevelset (deferred from grid step 5e).
     pub fn update_from_levelset(&mut self, levelset: &RealGrid) {
         assert_eq!(levelset.len(), self.len());
         for idx in 0..self.len() {
@@ -213,16 +196,12 @@ impl Grid<i32> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// LevelsetGrid::createMesh (upstream levelset.cpp marching cubes).
-// ---------------------------------------------------------------------------
 
 use crate::general::Error;
 use crate::mcubes::{MC_EDGE_TABLE, MC_EDGES, MC_TRI_TABLE, CUBIE_OFFSET_X, CUBIE_OFFSET_Y, CUBIE_OFFSET_Z};
 use crate::mesh::{Mesh, Node, Triangle};
 use crate::vectorbase::{get_normalized, Vec3};
 
-/// Upstream getGradient (grid.h inline helper; clamped central differences).
 pub fn get_gradient(data: &RealGrid, i0: i32, j0: i32, k0: i32) -> Vec3 {
     let mut i = i0.min(data.get_size_x() - 2).max(1);
     let mut j = j0.min(data.get_size_y() - 2).max(1);
@@ -237,7 +216,6 @@ pub fn get_gradient(data: &RealGrid, i0: i32, j0: i32, k0: i32) -> Vec3 {
     v
 }
 
-/// Upstream LevelsetGrid::createMesh(mesh).
 pub fn create_mesh(phi: &RealGrid, mesh: &mut Mesh) -> Result<(), Error> {
     if !phi.is_3d() {
         return Err(Error::new("Only 3D grids supported so far"));
@@ -264,13 +242,12 @@ pub fn create_mesh(phi: &RealGrid, mesh: &mut Mesh) -> Result<(), Error> {
                     if values[l] < iso_value { cube_idx |= 1 << l; }
                 }
                 if skip || MC_EDGE_TABLE[cube_idx as usize] == 0 { continue; }
-                // edge-vertex lookup grids, in upstream order
                 let evert_pos: [(i32, i32, i32); 12] = [
                     (i, j, k), (i + 1, j, k), (i, j + 1, k), (i, j, k),
                     (i, j, k + 1), (i + 1, j, k + 1), (i, j + 1, k + 1), (i, j, k + 1),
                     (i, j, k), (i + 1, j, k), (i + 1, j + 1, k), (i, j + 1, k),
                 ];
-                let evert_kind = [0, 1, 0, 1, 0, 1, 0, 1, 2, 2, 2, 2]; // 0=VX 1=VY 2=VZ
+                let evert_kind = [0, 1, 0, 1, 0, 1, 0, 1, 2, 2, 2, 2];
                 let pos = [
                     Vec3::new(i as Real, j as Real, k as Real), Vec3::new(i as Real + 1.0, j as Real, k as Real),
                     Vec3::new(i as Real + 1.0, j as Real + 1.0, k as Real), Vec3::new(i as Real, j as Real + 1.0, k as Real),

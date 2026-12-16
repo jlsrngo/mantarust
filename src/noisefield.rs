@@ -1,8 +1,3 @@
-//! Port of upstream source/noisefield.h + noisefield.cpp (wavelet noise).
-//! The shared static tile becomes a process-wide OnceLock<Vec<Real>>;
-//! loadFromFile reads/writes raw little-endian f32 (waveletNoiseTile.bin)
-//! as upstream does with raw Real dumps. evaluate* take (time, dx)
-//! explicitly instead of reading them from the FluidSolver parent.
 
 use crate::grid::RealGrid;
 use crate::kernel;
@@ -11,11 +6,9 @@ use crate::vectorbase::{Real, Vec3, Vec3i};
 use std::io::Write as _;
 use std::sync::OnceLock;
 
-/// Upstream NOISE_TILE_SIZE.
 pub const NOISE_TILE_SIZE: i32 = 128;
 const N3: usize = (NOISE_TILE_SIZE as usize) * (NOISE_TILE_SIZE as usize) * (NOISE_TILE_SIZE as usize);
 
-/// Upstream static randomSeed.
 pub static RANDOM_SEED: i32 = 13322223;
 
 static TILE: OnceLock<Vec<Real>> = OnceLock::new();
@@ -161,7 +154,6 @@ fn basis(t: Real) -> [Real; 3] {
 }
 fn basis_d(t: Real) -> [Real; 3] { [-t, 2.0 * t - 1.0, 1.0 - t] }
 
-/// Upstream WNoise (quadratic B-spline evaluation on a 128 tile slice).
 pub fn w_noise(p: Vec3, data: &[Real]) -> Real {
     let n = NOISE_TILE_SIZE as usize;
     let mids = [(p.x - 0.5).ceil() as i32, (p.y - 0.5).ceil() as i32, (p.z - 0.5).ceil() as i32];
@@ -179,7 +171,6 @@ pub fn w_noise(p: Vec3, data: &[Real]) -> Real {
     }
     result
 }
-/// Upstream WNoiseDx (x-derivative basis on x axis).
 pub fn w_noise_dx(p: Vec3, data: &[Real]) -> Real {
     let n = NOISE_TILE_SIZE as usize;
     let mids = [(p.x - 0.5).ceil() as i32, (p.y - 0.5).ceil() as i32, (p.z - 0.5).ceil() as i32];
@@ -199,7 +190,6 @@ pub fn w_noise_dx(p: Vec3, data: &[Real]) -> Real {
     }
     result
 }
-/// Upstream WNoiseVec (all three derivatives at once).
 pub fn w_noise_vec(p: Vec3, data: &[Real]) -> Vec3 {
     let n = NOISE_TILE_SIZE as usize;
     let mids = [(p.x - 0.5).ceil() as i32, (p.y - 0.5).ceil() as i32, (p.z - 0.5).ceil() as i32];
@@ -234,7 +224,6 @@ pub fn w_noise_vec(p: Vec3, data: &[Real]) -> Vec3 {
     out
 }
 
-/// Upstream class WaveletNoiseField (PYTHON name=NoiseField).
 #[derive(Debug, Clone)]
 pub struct WaveletNoiseField {
     pub pos_offset: Vec3,
@@ -249,7 +238,6 @@ pub struct WaveletNoiseField {
     seed_offset: Vec3,
 }
 impl WaveletNoiseField {
-    /// Upstream ctor: grid size/is_3d replace the solver parent.
     pub fn new(grid_size: Vec3i, is_3d: bool, fixed_seed: i32, load_from_file: bool) -> Self {
         let scale = 1.0 / grid_size.max() as Real;
         let gs_inv = Vec3::new(scale, scale, if is_3d { scale } else { 1.0 });
@@ -270,7 +258,6 @@ impl WaveletNoiseField {
         p = Vec3::new(p.x * self.pos_scale.x, p.y * self.pos_scale.y, p.z * self.pos_scale.z);
         p + self.pos_offset
     }
-    /// Upstream evaluate(pos, tile=0).
     pub fn evaluate(&self, pos: Vec3, tile: usize, time: Real, dx: Real) -> Real {
         let data = get_tile(false);
         let off = tile * N3;
@@ -283,7 +270,6 @@ impl WaveletNoiseField {
         }
         v
     }
-    /// Upstream evaluateVec(pos, tile=0).
     pub fn evaluate_vec(&self, pos: Vec3, tile: usize, time: Real, dx: Real) -> Vec3 {
         let data = get_tile(false);
         let off = tile * N3;
@@ -295,7 +281,6 @@ impl WaveletNoiseField {
         }
         v
     }
-    /// Upstream evaluateCurl(pos).
     pub fn evaluate_curl(&self, pos: Vec3, time: Real, dx: Real) -> Vec3 {
         let d0 = self.evaluate_vec(pos, 0, time, dx);
         let d1 = self.evaluate_vec(pos, 1, time, dx);
@@ -305,7 +290,6 @@ impl WaveletNoiseField {
     pub fn to_string_info(&self) -> String {
         format!("NoiseField: pos off={} scale={}  val off={} scale={}  clamp ={} val={} to {}  timeAni ={}  gridInv ={}", self.pos_offset, self.pos_scale, self.val_offset, self.val_scale, self.clamp, self.clamp_neg, self.clamp_pos, self.time_anim, self.gs_inv)
     }
-    /// Upstream computeCoefficients(input, tempIn1, tempIn2).
     pub fn compute_coefficients(input: &mut RealGrid, temp_in1: &mut RealGrid, temp_in2: &mut RealGrid) {
         let (sx, sy, sz, is3) = (input.get_size_x(), input.get_size_y(), input.get_size_z(), input.is_3d());
         let n3 = input.len();

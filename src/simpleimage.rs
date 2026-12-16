@@ -1,7 +1,3 @@
-//! Port of upstream source/util/simpleimage.h + simpleimage.cpp.
-//! PPM read/write replicates upstream parsing quirks (two-line size
-//! fallback, bottom-up row flip on read, (g,b,r) channel rotation on
-//! read, invalid-rect reset on write).
 
 use crate::general::Error;
 use crate::grid::RealGrid;
@@ -10,7 +6,6 @@ use crate::levelset::get_gradient;
 use crate::vectorbase::{dot, norm_square, normalize, Real, Vec3, Vec3i};
 use std::io::{Read as _, Write as _};
 
-/// Upstream class SimpleImage.
 #[derive(Debug, Clone)]
 pub struct SimpleImage {
     size: Vec3i,
@@ -57,15 +52,12 @@ impl SimpleImage {
         }
         out
     }
-    /// Upstream add(Vec3 f) (adds f to every pixel).
     pub fn add(&mut self, f: Vec3) {
         for j in 0..self.size.y { for i in 0..self.size.x { *self.get_mut(i, j) += f; } }
     }
-    /// Upstream multiply(Real f).
     pub fn multiply(&mut self, f: Real) {
         for j in 0..self.size.y { for i in 0..self.size.x { *self.get_mut(i, j) *= f; } }
     }
-    /// Upstream mapRange(f): divide by f, clamp to [0,1] per component.
     pub fn map_range(&mut self, f: Real) {
         for j in 0..self.size.y {
             for i in 0..self.size.x {
@@ -77,7 +69,6 @@ impl SimpleImage {
             }
         }
     }
-    /// Upstream normalizeMax().
     pub fn normalize_max(&mut self) {
         let mut max = norm_square(*self.get(0, 0));
         for j in 0..self.size.y {
@@ -89,7 +80,6 @@ impl SimpleImage {
         let inv_max = 1.0 / max.sqrt();
         for j in 0..self.size.y { for i in 0..self.size.x { *self.get_mut(i, j) *= inv_max; } }
     }
-    /// Upstream normalizeMinMax().
     pub fn normalize_min_max(&mut self) {
         let mut max = norm_square(*self.get(0, 0));
         let mut min = max;
@@ -114,11 +104,9 @@ impl SimpleImage {
     pub fn set_abort_on_error(&mut self, set: bool) { self.abort_on_error = set; }
     pub fn get_size_img(&self) -> Vec3i { self.size }
 
-    /// Upstream writePpm(filename) (whole image).
     pub fn write_ppm(&self, filename: &str) -> Result<(), Error> {
         self.write_ppm_rect(filename, 0, 0, self.size.x, self.size.y, false)
     }
-    /// Upstream writePpm(filename, minx, miny, maxx, maxy, invertXY).
     pub fn write_ppm_rect(&self, filename: &str, minx_in: i32, miny_in: i32, maxx_in: i32, maxy_in: i32, invert_xy: bool) -> Result<(), Error> {
         let (mut minx, mut miny, mut maxx, mut maxy) = (minx_in, miny_in, maxx_in, maxy_in);
         let (mut w, mut h) = (maxx - minx, maxy - miny);
@@ -142,7 +130,6 @@ impl SimpleImage {
         std::fs::write(filename, &bytes).map_err(|e| Error::new(format!("SimpleImage::WritePPM Unable to open '{}' for writing ({})", filename, e)))
     }
 
-    /// Upstream initFromPpm(filename) (P5/P6, bottom-up rows, (g,b,r) rotation).
     pub fn init_from_ppm(&mut self, filename: &str) -> Result<(), Error> {
         let mut fp = match std::fs::File::open(filename) {
             Ok(f) => f,
@@ -192,7 +179,6 @@ impl SimpleImage {
         let _maxline = read_line(&mut fp).ok_or_else(|| Error::new("SimpleImage::initFromPpm fgets failed"))?;
         let rowsize = if is_pgm { wind_w as usize } else { wind_w as usize * 3 };
         let mut buf = vec![0u8; rowsize * wind_h.max(0) as usize];
-        // upstream reads rows bottom-up into the buffer (flip on load)
         let mut offset = (wind_h as usize).saturating_sub(1) * rowsize;
         for _ in 0..wind_h {
             fp.read_exact(&mut buf[offset..offset + rowsize]).map_err(|_| Error::new("SimpleImage::initFromPpm couldn't read data"))?;
@@ -211,7 +197,6 @@ impl SimpleImage {
                 for j in 0..wind_h {
                     let base = ((j * wind_w + i) * 3) as usize;
                     let (r, g, b) = (buf[base] as Real / 255.0, buf[base + 1] as Real / 255.0, buf[base + 2] as Real / 255.0);
-                    // upstream rotates channels to (g,b,r)
                     *self.get_mut(i, j) = Vec3::new(g, b, r);
                 }
             }
@@ -219,7 +204,6 @@ impl SimpleImage {
         Ok(())
     }
 
-    /// Upstream indexIsValid(i, j).
     pub fn index_is_valid(&self, i: i32, j: i32) -> bool {
         i >= 0 && j >= 0 && i < self.size.x && j < self.size.y
     }
@@ -247,7 +231,6 @@ fn shade_cell(dst: &mut Vec3, shade_mode: i32, src: Real, light: Real, depth_pos
     }
 }
 
-/// Upstream projectImg(img, val, shadeMode=0, scale=1) (multi-view for 3D).
 pub fn project_img(img: &mut SimpleImage, val: &RealGrid, shade_mode: i32, scale: Real) {
     let s = val.get_size();
     let si = Vec3::new(1.0 / s.x as Real, 1.0 / s.y as Real, 1.0 / s.z as Real);
@@ -303,7 +286,6 @@ mod tests {
         back.init_from_ppm(path.to_str().unwrap()).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.get_size_img(), Vec3i::new(2, 2, 0));
-        // upstream rotates channels (g,b,r) on read and flips rows: values are permuted, still finite in [0,1]
         assert!(back.get(0, 0).is_valid());
     }
     #[test] fn project_grid() {

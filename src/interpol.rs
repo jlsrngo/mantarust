@@ -1,24 +1,14 @@
-//! Port of upstream source/util/interpol.h + interpolHigh.h.
-//! Pulled forward out of roadmap step 17 because grid/MAC interpolation
-//! depends on it. Grid values live at (i+0.5, j+0.5, k+0.5); MAC x-values
-//! at (i, j+0.5, k+0.5) etc. (upstream file comments).
-//! Template <int c> interpolComponent -> runtime component index.
-//! Note: upstream checkIndexInterpol uses idx > total (not >=) — kept.
 
 use crate::general::{Error, IndexInt};
 use crate::vectorbase::{get_normalized, Real, Vec3, Vec3i};
 
-/// Upstream fdTangent.
 pub fn fd_tangent(p0: Vec3, p1: Vec3, p2: Vec3) -> Vec3 { 0.5 * (get_normalized(p2 - p1) + get_normalized(p1 - p0)) }
-/// Upstream crTangent.
 pub fn cr_tangent(p0: Vec3, _p1: Vec3, p2: Vec3) -> Vec3 { 0.5 * (p2 - p0) }
-/// Upstream hermiteSpline.
 pub fn hermite_spline(p0: Vec3, p1: Vec3, m0: Vec3, m1: Vec3, t: Real) -> Vec3 {
     let t2 = t * t; let t3 = t2 * t;
     (2.0 * t3 - 3.0 * t2 + 1.0) * p0 + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * p1 + (t3 - t2) * m1
 }
 
-/// Upstream checkIndexInterpol (keeps the upstream > bound).
 pub fn check_index_interpol(size: Vec3i, idx: IndexInt) -> Result<(), Error> {
     if idx < 0 || idx > size.x as IndexInt * size.y as IndexInt * size.z as IndexInt {
         return Err(Error::new(format!("Grid interpol dim {} : index {} out of bound ", size, idx)));
@@ -26,7 +16,6 @@ pub fn check_index_interpol(size: Vec3i, idx: IndexInt) -> Result<(), Error> {
     Ok(())
 }
 
-/// Cells usable with trilinear ops: scalar multiply + add (Real, Vec3).
 pub trait InterpCell: Copy + Default {
     fn mul_real(self, r: Real) -> Self;
     fn add_cell(self, o: Self) -> Self;
@@ -40,7 +29,6 @@ impl InterpCell for Vec3 {
     fn add_cell(self, o: Self) -> Self { self + o }
 }
 
-/// Upstream BUILD_INDEX macro, as a computed struct.
 #[derive(Debug, Clone, Copy)]
 pub struct BuildIndex { pub xi: i32, pub yi: i32, pub zi: i32, pub s0: Real, pub s1: Real, pub t0: Real, pub t1: Real, pub f0: Real, pub f1: Real }
 pub fn build_index(size: Vec3i, pos: Vec3) -> BuildIndex {
@@ -60,7 +48,6 @@ fn idx_of(b: &BuildIndex, size: Vec3i, z: i32) -> IndexInt {
     b.xi as IndexInt + size.x as IndexInt * b.yi as IndexInt + z as IndexInt * b.zi as IndexInt
 }
 
-/// Upstream interpol<T> (trilinear, cell-centered).
 pub fn interpol<T: InterpCell>(data: &[T], size: Vec3i, z: i32, pos: Vec3) -> T {
     let b = build_index(size, pos);
     let (x, y) = (1i64, size.x as i64);
@@ -71,7 +58,6 @@ pub fn interpol<T: InterpCell>(data: &[T], size: Vec3i, z: i32, pos: Vec3) -> T 
         .add_cell(m(m(g(z as i64), g(y + z as i64), b.t0, b.t1), m(g(x + z as i64), g(x + y + z as i64), b.t0, b.t1), b.s0, b.s1).mul_real(b.f1))
 }
 
-/// Upstream interpolComponent<c> (runtime c here).
 pub fn interpol_component(data: &[Vec3], size: Vec3i, z: i32, pos: Vec3, c: usize) -> Real {
     let b = build_index(size, pos);
     let (x, y) = (1i64, size.x as i64);
@@ -81,7 +67,6 @@ pub fn interpol_component(data: &[Vec3], size: Vec3i, z: i32, pos: Vec3, c: usiz
         + ((g(z as i64) * b.t0 + g(y + z as i64) * b.t1) * b.s0 + (g(x + z as i64) * b.t0 + g(x + y + z as i64) * b.t1) * b.s1) * b.f1
 }
 
-/// Upstream setInterpol (splat value into 8 corners, accumulate weights).
 pub fn set_interpol<T: InterpCell>(data: &mut [T], size: Vec3i, z: i32, pos: Vec3, v: T, sum_buffer: &mut [Real]) {
     let b = build_index(size, pos);
     let (x, y) = (1i64, size.x as i64);
@@ -97,7 +82,6 @@ pub fn set_interpol<T: InterpCell>(data: &mut [T], size: Vec3i, z: i32, pos: Vec
     }
 }
 
-/// Shifted (MAC-node) coordinates alongside the centered ones (BUILD_INDEX_SHIFT).
 pub struct BuildIndexShift { pub b: BuildIndex, pub s_xi: i32, pub s_yi: i32, pub s_zi: i32, pub s_s0: Real, pub s_s1: Real, pub s_t0: Real, pub s_t1: Real, pub s_f0: Real, pub s_f1: Real }
 pub fn build_index_shift(size: Vec3i, pos: Vec3) -> BuildIndexShift {
     let b = build_index(size, pos);
@@ -113,24 +97,23 @@ pub fn build_index_shift(size: Vec3i, pos: Vec3) -> BuildIndexShift {
     BuildIndexShift { b, s_xi, s_yi, s_zi, s_s0, s_s1, s_t0, s_t1, s_f0, s_f1 }
 }
 
-/// Upstream interpolMAC.
 pub fn interpol_mac(data: &[Vec3], size: Vec3i, z: i32, pos: Vec3) -> Vec3 {
     let s = build_index_shift(size, pos);
     let b = &s.b;
     let (x, y, zl) = (1i64, size.x as i64, z as i64);
     let base = |i: i32, j: i32, k: i32| ((k * size.y + j) * size.x + i) as i64;
     let mut ret = Vec3::ZERO;
-    {   // X: shifted in x, centered in y/z
+    {
         let r = |off: i64| data[(base(s.s_xi, b.yi, b.zi) + off) as usize].x;
         ret.x = b.f0 * ((r(0) * b.t0 + r(y) * b.t1) * s.s_s0 + (r(x) * b.t0 + r(x + y) * b.t1) * s.s_s1)
               + b.f1 * ((r(zl) * b.t0 + r(zl + y) * b.t1) * s.s_s0 + (r(x + zl) * b.t0 + r(x + y + zl) * b.t1) * s.s_s1);
     }
-    {   // Y: centered x/z, shifted y
+    {
         let r = |off: i64| data[(base(b.xi, s.s_yi, b.zi) + off) as usize].y;
         ret.y = b.f0 * ((r(0) * s.s_t0 + r(y) * s.s_t1) * b.s0 + (r(x) * s.s_t0 + r(x + y) * s.s_t1) * b.s1)
               + b.f1 * ((r(zl) * s.s_t0 + r(zl + y) * s.s_t1) * b.s0 + (r(x + zl) * s.s_t0 + r(x + y + zl) * s.s_t1) * b.s1);
     }
-    {   // Z: centered x/y, shifted z
+    {
         let r = |off: i64| data[(base(b.xi, b.yi, s.s_zi) + off) as usize].z;
         ret.z = s.s_f0 * ((r(0) * b.t0 + r(y) * b.t1) * b.s0 + (r(x) * b.t0 + r(x + y) * b.t1) * b.s1)
               + s.s_f1 * ((r(zl) * b.t0 + r(zl + y) * b.t1) * b.s0 + (r(x + zl) * b.t0 + r(x + y + zl) * b.t1) * b.s1);
@@ -138,14 +121,13 @@ pub fn interpol_mac(data: &[Vec3], size: Vec3i, z: i32, pos: Vec3) -> Vec3 {
     ret
 }
 
-/// Upstream setInterpolMAC.
 pub fn set_interpol_mac(data: &mut [Vec3], size: Vec3i, z: i32, pos: Vec3, val: Vec3, sum_buffer: &mut [Vec3]) {
     let s = build_index_shift(size, pos);
     let b = &s.b;
     let (x, y, zl) = (1i64, size.x as i64, z as i64);
     let base = |i: i32, j: i32, k: i32| ((k * size.y + j) * size.x + i) as i64;
     let offsets = [zl, x + zl, y + zl, x + y + zl, 0, x, y, x + y];
-    {   // X
+    {
         let idx = base(s.s_xi, b.yi, b.zi);
         let ws = [b.t0 * s.s_s0 * b.f1, b.t0 * s.s_s1 * b.f1, b.t1 * s.s_s0 * b.f1, b.t1 * s.s_s1 * b.f1,
                   b.t0 * s.s_s0 * b.f0, b.t0 * s.s_s1 * b.f0, b.t1 * s.s_s0 * b.f0, b.t1 * s.s_s1 * b.f0];
@@ -154,7 +136,7 @@ pub fn set_interpol_mac(data: &mut [Vec3], size: Vec3i, z: i32, pos: Vec3, val: 
             sum_buffer[i].x += w; data[i].x += w * val.x;
         }
     }
-    {   // Y
+    {
         let idx = base(b.xi, s.s_yi, b.zi);
         let ws = [s.s_t0 * b.s0 * b.f1, s.s_t0 * b.s1 * b.f1, s.s_t1 * b.s0 * b.f1, s.s_t1 * b.s1 * b.f1,
                   s.s_t0 * b.s0 * b.f0, s.s_t0 * b.s1 * b.f0, s.s_t1 * b.s0 * b.f0, s.s_t1 * b.s1 * b.f0];
@@ -163,7 +145,7 @@ pub fn set_interpol_mac(data: &mut [Vec3], size: Vec3i, z: i32, pos: Vec3, val: 
             sum_buffer[i].y += w; data[i].y += w * val.y;
         }
     }
-    {   // Z
+    {
         let idx = base(b.xi, b.yi, s.s_zi);
         let ws = [b.t0 * b.s0 * s.s_f1, b.t0 * b.s1 * s.s_f1, b.t1 * b.s0 * s.s_f1, b.t1 * b.s1 * s.s_f1,
                   b.t0 * b.s0 * s.s_f0, b.t0 * b.s1 * s.s_f0, b.t1 * b.s0 * s.s_f0, b.t1 * b.s1 * s.s_f0];
@@ -174,18 +156,13 @@ pub fn set_interpol_mac(data: &mut [Vec3], size: Vec3i, z: i32, pos: Vec3, val: 
     }
 }
 
-// ---------------------------------------------------------------------------
-// interpolHigh.h
-// ---------------------------------------------------------------------------
 
-/// Cells usable with cubicInterp: sub, scalar mul, add (Real, Vec3).
 pub trait CubicCell: InterpCell {
     fn sub_cell(self, o: Self) -> Self;
 }
 impl CubicCell for Real { fn sub_cell(self, o: Self) -> Self { self - o } }
 impl CubicCell for Vec3 { fn sub_cell(self, o: Self) -> Self { self - o } }
 
-/// Upstream cubicInterp (Catmull-Rom/Hermite form; fixup guards disabled upstream).
 pub fn cubic_interp<T: CubicCell>(interp: Real, points: &[T; 4]) -> T {
     let d0 = (points[2].sub_cell(points[0])).mul_real(0.5);
     let d1 = (points[3].sub_cell(points[1])).mul_real(0.5);
@@ -199,7 +176,6 @@ pub fn cubic_interp<T: CubicCell>(interp: Real, points: &[T; 4]) -> T {
     a3.mul_real(cu).add_cell(a2.mul_real(sq)).add_cell(a1.mul_real(interp)).add_cell(a0)
 }
 
-/// Upstream interpolCubic2D (falls back to interpol near borders).
 pub fn interpol_cubic_2d<T: CubicCell>(data: &[T], size: Vec3i, pos: Vec3) -> T {
     let (px, py) = (pos.x - 0.5, pos.y - 0.5);
     let (x1, y1) = (px as i32, py as i32);
@@ -214,7 +190,6 @@ pub fn interpol_cubic_2d<T: CubicCell>(data: &[T], size: Vec3i, pos: Vec3) -> T 
     cubic_interp(yi_, &finals)
 }
 
-/// Upstream interpolCubic (Z==0 -> 2D version).
 pub fn interpol_cubic<T: CubicCell>(data: &[T], size: Vec3i, z: i32, pos: Vec3) -> T {
     if z == 0 { return interpol_cubic_2d(data, size, pos); }
     let (px, py, pz) = (pos.x - 0.5, pos.y - 0.5, pos.z - 0.5);
@@ -235,7 +210,6 @@ pub fn interpol_cubic<T: CubicCell>(data: &[T], size: Vec3i, z: i32, pos: Vec3) 
     cubic_interp(zi_, &finals)
 }
 
-/// Upstream interpolCubicMAC (warning-not-optimized upstream version).
 pub fn interpol_cubic_mac(data: &[Vec3], size: Vec3i, z: i32, pos: Vec3) -> Vec3 {
     let vx = interpol_cubic::<Vec3>(data, size, z, pos + Vec3::new(0.5, 0.0, 0.0)).x;
     let vy = interpol_cubic::<Vec3>(data, size, z, pos + Vec3::new(0.0, 0.5, 0.0)).y;
@@ -254,16 +228,12 @@ mod tests {
     #[test] fn trilinear_centered() {
         let size = Vec3i::new(4, 3, 2);
         let d = lin_grid(4, 3, 2);
-        // pos (1.0,1.0,0.5): px=0.5 between i=0,1 -> x part 0.5; py=0.5 -> 5 ; pz=0 -> k=0
         let v = interpol(&d, size, 4 * 3, Vec3::new(1.0, 1.0, 0.5));
         assert!((v - 5.5).abs() < 1e-5, "{v}");
-        // cell center of (2,1,0) is (2.5,1.5,0.5) -> exact cell value
         let v2 = interpol(&d, size, 12, Vec3::new(2.5, 1.5, 0.5));
         assert!((v2 - 12.0).abs() < 1e-5, "{v2}");
-        // clamp far outside -> first cell
         let v3 = interpol(&d, size, 12, Vec3::new(-5.0, 0.5, 0.5));
         assert!((v3 - 0.0).abs() < 1e-5, "{v3}");
-        // component access
         let vd: Vec<Vec3> = d.iter().map(|v| Vec3::new(*v, 2.0 * v, 3.0 * v)).collect();
         assert!((interpol_component(&vd, size, 12, Vec3::new(2.5, 1.5, 0.5), 1) - 24.0).abs() < 1e-4);
     }
@@ -283,12 +253,10 @@ mod tests {
         let constd = vec![Vec3::new(1.0, 2.0, 3.0); 24];
         let r = interpol_mac(&constd, size, 12, Vec3::new(1.3, 1.7, 0.4));
         assert!((r.x - 1.0).abs() < 1e-5 && (r.y - 2.0).abs() < 1e-5 && (r.z - 3.0).abs() < 1e-5, "{r}");
-        // x-component linear in cell i: pos.x=1.5 -> between shifted nodes 1 and 2
         let mut lin = vec![Vec3::ZERO; 24];
         for k in 0..2 { for j in 0..3 { for i in 0..4 { lin[(i + 4 * j + 12 * k) as usize].x = i as Real; } } }
         let r2 = interpol_mac(&lin, size, 12, Vec3::new(1.5, 1.0, 0.5));
         assert!((r2.x - 1.5).abs() < 1e-5, "{r2}");
-        // set + sum conservation
         let mut dd = vec![Vec3::ZERO; 24]; let mut ss = vec![Vec3::ZERO; 24];
         set_interpol_mac(&mut dd, size, 12, Vec3::new(1.5, 1.5, 0.5), Vec3::new(2.0, 2.0, 2.0), &mut ss);
         let tx: Real = ss.iter().map(|v| v.x).sum();
@@ -308,7 +276,7 @@ mod tests {
         assert!((hs.x - 1.0).abs() < 1e-6);
         let ft = fd_tangent(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
         assert!((ft.x - 1.0).abs() < 1e-6);
-        assert!(check_index_interpol(size, 216).is_ok()); // upstream bound is >
+        assert!(check_index_interpol(size, 216).is_ok());
         assert!(check_index_interpol(size, 217).is_err());
     }
 }

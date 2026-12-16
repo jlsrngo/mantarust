@@ -1,12 +1,3 @@
-//! Port of upstream source/plugin/vortexplugins.cpp.
-//! Deviations/documented upstream quirks:
-//! - texcoordInflow's static t0 and VPseedK41's static RandomStream are
-//!   process-wide thread_locals (upstream function-statics).
-//! - smoothVorticity keeps the upstream bug: the neighbor weight is read
-//!   as weights[index[idx]] (neighbor tri id as flat index), not weights[idx].
-//! - vorticitySource drops the upstream cout stats print (debMsg instead).
-//! - VICintegration: dt/dx-free; vel MAC-ness is an explicit bool (upstream
-//!   grid type check); IC preconditioner only for precondition 1/2.
 
 use crate::conjugategrad::{make_laplace_matrix, ApplyMat, GridCg, PreconditionType};
 use crate::grid::{cell_type::TYPE_FLUID, FlagGrid, Grid, RealGrid, VecGrid};
@@ -24,7 +15,6 @@ thread_local! {
     static VP_RAND: RefCell<RandomStream> = RefCell::new(RandomStream::new(3489572));
 }
 
-/// Upstream markAsFixed.
 pub fn mark_as_fixed(mesh: &mut Mesh, shape: &dyn Shape, exclusive: bool) {
     for n in mesh.nodes.iter_mut() {
         if shape.is_inside(n.pos) {
@@ -35,7 +25,6 @@ pub fn mark_as_fixed(mesh: &mut Mesh, shape: &dyn Shape, exclusive: bool) {
     }
 }
 
-/// Upstream texcoordInflow (dt explicit; static t0 thread_local).
 pub fn texcoord_inflow(mesh: &mut VortexSheetMesh, shape: &dyn Shape, vel: &VecGrid, dt: Real) {
     let mut cnt = 0i32;
     let mut mean_v = Vec3::ZERO;
@@ -63,7 +52,6 @@ pub fn texcoord_inflow(mesh: &mut VortexSheetMesh, shape: &dyn Shape, vel: &VecG
     });
 }
 
-/// Upstream meshSmokeInflow.
 pub fn mesh_smoke_inflow(mesh: &mut VortexSheetMesh, shape: &dyn Shape, amount: Real) {
     let centers: Vec<Vec3> = (0..mesh.num_tris()).map(|t| mesh.mesh.get_face_center(t)).collect();
     for (t, c) in centers.iter().enumerate() {
@@ -73,14 +61,12 @@ pub fn mesh_smoke_inflow(mesh: &mut VortexSheetMesh, shape: &dyn Shape, amount: 
     }
 }
 
-/// Upstream KnAcceleration kernel.
 pub fn kn_acceleration(a: &mut VecGrid, v1: &VecGrid, v0: &VecGrid, idt: Real) {
     for idx in 0..a.len() {
         a.data_mut()[idx] = (v1.data()[idx] - v0.data()[idx]) * idt;
     }
 }
 
-/// Upstream vorticitySource (dt/dx explicit; stats via debMsg).
 pub fn vorticity_source(mesh: &mut VortexSheetMesh, gravity: Vec3, vel: Option<&VecGrid>, vel_old: Option<&VecGrid>, scale: Real, max_amount: Real, mult: Real, dt: Real, dx: Real) {
     let mut acceleration = VecGrid::mac_new(mesh.mesh.nodes.first().map(|_| vel_or_size(vel)).unwrap_or(Vec3i::new(1, 1, 1)), true);
     let has_vel = vel.is_some() && vel_old.is_some();
@@ -122,7 +108,6 @@ fn vel_or_size(vel: Option<&VecGrid>) -> Vec3i {
     vel.map(|v| v.get_size()).unwrap_or(Vec3i::new(1, 1, 1))
 }
 
-/// Upstream smoothVorticity (upstream weights[index[idx]] bug kept).
 pub fn smooth_vorticity(mesh: &mut VortexSheetMesh, iter: i32, sigma: Real, alpha: Real) {
     let mult = -0.5 / sigma / sigma;
     let n = mesh.num_tris() as usize;
@@ -168,7 +153,6 @@ pub fn smooth_vorticity(mesh: &mut VortexSheetMesh, iter: i32, sigma: Real, alph
     }
 }
 
-/// Upstream VPseedK41 (dt/size explicit; static rand thread_local).
 pub fn vp_seed_k41(system: &mut VortexParticleSystem, shape: &dyn Shape, size: Vec3i, is_3d: bool, strength: Real, sigma0: Real, sigma1: Real, probability: Real, n_exp: Real, dt: Real) {
     let s0 = sigma0.powf(-n_exp + 1.0);
     let s1 = sigma1.powf(-n_exp + 1.0);
@@ -189,7 +173,6 @@ pub fn vp_seed_k41(system: &mut VortexParticleSystem, shape: &dyn Shape, size: V
     });
 }
 
-/// Upstream VICintegration (vel_is_mac explicit; see module docs).
 pub fn vic_integration(mesh: &VortexSheetMesh, sigma: Real, vel: &mut VecGrid, flags: &FlagGrid, vorticity: Option<&mut VecGrid>, cg_max_iter_fac: Real, cg_accuracy: Real, scale: Real, precondition: i32, vel_is_mac: bool) {
     let fac = 16.0f32;
     let mut owned_vort = VecGrid::new(vel.get_size(), vel.is_3d());
@@ -287,7 +270,6 @@ pub fn vic_integration(mesh: &VortexSheetMesh, sigma: Real, vel: &mut VecGrid, f
     }
 }
 
-/// Upstream densityFromLevelset.
 pub fn density_from_levelset(phi: &RealGrid, density: &mut RealGrid, value: Real, sigma: Real) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -335,7 +317,6 @@ mod tests {
         let mut m = tri_mesh(false);
         let shape = BoxShape::from_p0_p1(Vec3::new(-0.1, -0.1, -0.1), Vec3::new(0.4, 0.4, 0.4));
         mark_as_fixed(&mut m.mesh, &shape, true);
-        // node0 (0,0,0) inside; node1 (1,0,0) outside; face center (1/3,1/3,0) inside
         assert!(m.mesh.nodes[0].flags & NF_FIXED != 0);
         assert_eq!(m.mesh.nodes[1].flags & NF_FIXED, 0);
         mesh_smoke_inflow(&mut m, &shape, 2.5);
@@ -343,15 +324,12 @@ mod tests {
     }
 
     #[test] fn vorticity_source_exact() {
-        // normal +z, gravity (0,-1,0): A*cross(fn,-g) = (1,0,0)*scale
         let mut m = tri_mesh(false);
         vorticity_source(&mut m, Vec3::new(0.0, -1.0, 0.0), None, None, 1.0, 0.0, 1.0, 1.0, 1.0);
         assert_eq!(m.vorticity[0].vorticity, Vec3::new(1.0, 0.0, 0.0));
-        // clamp
         let mut m = tri_mesh(false);
         vorticity_source(&mut m, Vec3::new(0.0, -1.0, 0.0), None, None, 1.0, 0.5, 1.0, 1.0, 1.0);
         assert_eq!(m.vorticity[0].vorticity, Vec3::new(0.5, 0.0, 0.0));
-        // fixed tri: source zeroed but mult still applied
         let mut m = tri_mesh(true);
         m.vorticity[0].vorticity = Vec3::new(1.0, 0.0, 0.0);
         vorticity_source(&mut m, Vec3::new(0.0, -1.0, 0.0), None, None, 1.0, 0.0, 2.0, 1.0, 1.0);
@@ -359,14 +337,11 @@ mod tests {
     }
 
     #[test] fn smooth_exact_upstream_bug() {
-        // single tri, no neighbors: smoothed = vorticity, then *= alpha
         let mut m = tri_mesh(false);
         build_open_corners(&mut m.mesh);
         m.vorticity[0].vorticity = Vec3::new(2.0, 0.0, 0.0);
         smooth_vorticity(&mut m, 1, 1.0, 0.5);
         assert_eq!(m.vorticity[0].vorticity_smoothed, Vec3::new(1.0, 0.0, 0.0));
-        // two tris sharing an edge: upstream weights[index[idx]] bug makes
-        // tri1 unchanged and tri0 weighted by exp(-1/9) (see module docs)
         let mut q = VortexSheetMesh::new();
         for p in [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)] {
             q.add_node(Node::new(p));
@@ -388,7 +363,6 @@ mod tests {
         let size = Vec3i::new(9, 9, 9);
         let mut vel = VecGrid::mac_new(size, true);
         vel.set_const(Vec3::new(1.0, 0.0, 0.0));
-        // shape limited to interior cells: getCentered on the last cell is UB upstream
         let shape = BoxShape::from_p0_p1(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(8.0, 8.0, 8.0));
         let mut m = tri_mesh(false);
         texcoord_inflow(&mut m, &shape, &vel, 0.5);

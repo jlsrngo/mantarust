@@ -1,11 +1,3 @@
-//! Port of upstream source/conjugategrad.h + conjugategrad.cpp.
-//! Deviations: GridCg owns its grids (upstream holds references/pointers;
-//! use into_dst() to recover the solution grid). The APPLYMAT template
-//! becomes an enum (ApplyMatrix / ApplyMatrix2D). PC_MGP depends on
-//! GridMg from multigrid.h (roadmap step 11, not yet ported) — here it is
-//! the MgPrecondition trait; step 11 will provide the concrete GridMg.
-//! Flat neighbor reads that would leave the allocation upstream (UB)
-//! read 0.0 here instead. CG_DEBUG upstream is a compile-time false.
 
 use crate::commonkernels::{grid_sum_sqr, invert_check_fluid};
 use crate::general::{square, Error, IndexInt};
@@ -16,19 +8,15 @@ use crate::vectorbase::{Real, Vec3i, VECTOR_EPSILON};
 pub const CG_DEBUG: bool = false;
 pub const CG_DEBUGLEVEL: i32 = 3;
 
-/// Upstream GridCgInterface::PreconditionType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum PreconditionType { PCNone = 0, PCICP = 1, PCMICP = 2, PCMGP = 3 }
 
-/// Multigrid preconditioner interface (upstream GridMg surface used by CG;
-/// concrete type arrives with the multigrid port, roadmap step 11).
 pub trait MgPrecondition {
     fn is_a_set(&self) -> bool;
     fn set_a(&mut self, a0: &mut RealGrid, ai: &mut RealGrid, aj: &mut RealGrid, ak: &mut RealGrid);
     fn set_coarsest_level_accuracy(&mut self, acc: Real);
     fn set_smoothing(&mut self, pre: i32, post: i32);
-    /// Upstream ApplyPreconditionMultigrid body: setRhs(var1); doVCycle(dst).
     fn apply_cycle(&mut self, dst: &mut RealGrid, var1: &RealGrid);
 }
 
@@ -38,7 +26,6 @@ fn flat(g: &RealGrid, idx: i64) -> Real {
 fn idx3(g: &RealGrid, i: i32, j: i32, k: i32) -> IndexInt { g.base().index(i, j, k) }
 fn strd(g: &RealGrid) -> (i64, i64, i64) { (g.get_stride_x(), g.get_stride_y(), g.get_stride_z()) }
 
-/// Upstream ApplyMatrix kernel (symmetric stored matrix, 3D).
 pub fn apply_matrix(flags: &FlagGrid, dst: &mut RealGrid, src: &RealGrid, a0: &RealGrid, ai: &RealGrid, aj: &RealGrid, ak: &RealGrid) {
     let (x, y, z) = strd(src);
     for idx in 0..src.len() as IndexInt {
@@ -50,7 +37,6 @@ pub fn apply_matrix(flags: &FlagGrid, dst: &mut RealGrid, src: &RealGrid, a0: &R
             + s(-z) * flat(ak, idx - z) + s(z) * flat(ak, idx);
     }
 }
-/// Upstream ApplyMatrix2D kernel (Ak unused).
 pub fn apply_matrix_2d(flags: &FlagGrid, dst: &mut RealGrid, src: &RealGrid, a0: &RealGrid, ai: &RealGrid, aj: &RealGrid) {
     let (x, y, _) = strd(src);
     for idx in 0..src.len() as IndexInt {
@@ -62,7 +48,6 @@ pub fn apply_matrix_2d(flags: &FlagGrid, dst: &mut RealGrid, src: &RealGrid, a0:
     }
 }
 
-/// Upstream MakeLaplaceMatrix kernel (bnd=1; grids assumed zeroed by caller).
 pub fn make_laplace_matrix(flags: &FlagGrid, a0: &mut RealGrid, ai: &mut RealGrid, aj: &mut RealGrid, ak: &mut RealGrid, fractions: Option<&VecGrid>) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -94,7 +79,6 @@ pub fn make_laplace_matrix(flags: &FlagGrid, a0: &mut RealGrid, ai: &mut RealGri
     }
 }
 
-/// Upstream InitPreconditionIncompCholesky.
 pub fn init_precondition_incomp_cholesky(flags: &FlagGrid, a0: &mut RealGrid, ai: &mut RealGrid, aj: &mut RealGrid, ak: &mut RealGrid,
                                          org_a0: &RealGrid, org_ai: &RealGrid, org_aj: &RealGrid, org_ak: &RealGrid) {
     a0.copy_from(org_a0, true).unwrap();
@@ -119,7 +103,6 @@ pub fn init_precondition_incomp_cholesky(flags: &FlagGrid, a0: &mut RealGrid, ai
     invert_check_fluid(flags, a0);
 }
 
-/// Upstream InitPreconditionModifiedIncompCholesky2 (Bridson mICP).
 pub fn init_precondition_modified_incomp_cholesky2(flags: &FlagGrid, aprec: &mut RealGrid, a0: &RealGrid, ai: &RealGrid, aj: &RealGrid, ak: &RealGrid) {
     aprec.clear();
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
@@ -140,14 +123,12 @@ pub fn init_precondition_modified_incomp_cholesky2(flags: &FlagGrid, aprec: &mut
     }
 }
 
-/// Upstream InitPreconditionMultigrid body (trait = GridMg surface).
 pub fn init_precondition_multigrid(mg: &mut dyn MgPrecondition, a0: &mut RealGrid, ai: &mut RealGrid, aj: &mut RealGrid, ak: &mut RealGrid, acc: Real) {
     if !mg.is_a_set() { mg.set_a(a0, ai, aj, ak); }
     mg.set_coarsest_level_accuracy(acc * 1e-4);
     mg.set_smoothing(1, 1);
 }
 
-/// Upstream ApplyPreconditionIncompCholesky (forward + backward substitution).
 pub fn apply_precondition_incomp_cholesky(dst: &mut RealGrid, var1: &RealGrid, flags: &FlagGrid,
                                           a0: &RealGrid, ai: &RealGrid, aj: &RealGrid, ak: &RealGrid) {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
@@ -170,7 +151,6 @@ pub fn apply_precondition_incomp_cholesky(dst: &mut RealGrid, var1: &RealGrid, f
     }
 }
 
-/// Upstream ApplyPreconditionModifiedIncompCholesky2.
 pub fn apply_precondition_modified_incomp_cholesky2(dst: &mut RealGrid, var1: &RealGrid, flags: &FlagGrid,
                                                     aprec: &RealGrid, ai: &RealGrid, aj: &RealGrid, ak: &RealGrid) {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
@@ -195,12 +175,10 @@ pub fn apply_precondition_modified_incomp_cholesky2(dst: &mut RealGrid, var1: &R
     }
 }
 
-/// Upstream GridDotProduct (f64 accumulation).
 pub fn grid_dot_product(a: &RealGrid, b: &RealGrid) -> f64 {
     a.data().iter().zip(b.data().iter()).map(|(x, y)| (*x as f64) * (*y as f64)).sum()
 }
 
-/// Upstream InitSigma kernel (residual = rhs - temp; fluid-only sigma).
 pub fn init_sigma(flags: &FlagGrid, dst: &mut RealGrid, rhs: &RealGrid, temp: &RealGrid) -> f64 {
     let mut sigma = 0f64;
     for idx in 0..dst.len() {
@@ -211,7 +189,6 @@ pub fn init_sigma(flags: &FlagGrid, dst: &mut RealGrid, rhs: &RealGrid, temp: &R
     sigma
 }
 
-/// Upstream UpdateSearchVec kernel.
 pub fn update_search_vec(dst: &mut RealGrid, src: &RealGrid, factor: Real) {
     for idx in 0..dst.len() { dst.data_mut()[idx] = src.data()[idx] + factor * dst.data()[idx]; }
 }
@@ -220,11 +197,9 @@ fn grid_scaled_add(dst: &mut RealGrid, src: &RealGrid, factor: Real) {
     for idx in 0..dst.len() { dst.data_mut()[idx] += src.data()[idx] * factor; }
 }
 
-/// Upstream template argument: which ApplyMatrix kernel to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMat { Matrix3D, Matrix2D }
 
-/// Upstream template<class APPLYMAT> class GridCg (owned grids, see module doc).
 pub struct GridCg {
     dst: RealGrid,
     rhs: RealGrid,
@@ -273,7 +248,6 @@ impl GridCg {
     pub fn take_mg(&mut self) -> Option<Box<dyn MgPrecondition>> { self.mg.take() }
     pub fn set_rhs(&mut self, rhs: &RealGrid) { self.rhs.copy_from(rhs, true).unwrap(); }
 
-    /// Upstream setICPreconditioner (2D: warning once, preconditioner disabled).
     pub fn set_ic_preconditioner(&mut self, method: PreconditionType, a0: RealGrid, ai: RealGrid, aj: RealGrid, ak: RealGrid) -> Result<(), Error> {
         if method != PreconditionType::PCICP && method != PreconditionType::PCMICP {
             return Err(Error::new("GridCg::setICPreconditioner: Invalid method specified."));
@@ -287,7 +261,6 @@ impl GridCg {
         self.pc_a0 = Some(a0); self.pc_ai = Some(ai); self.pc_aj = Some(aj); self.pc_ak = Some(ak);
         Ok(())
     }
-    /// Upstream setMGPreconditioner.
     pub fn set_mg_preconditioner(&mut self, method: PreconditionType, mg: Box<dyn MgPrecondition>) -> Result<(), Error> {
         if method != PreconditionType::PCMGP {
             return Err(Error::new("GridCg::setMGPreconditioner: Invalid method specified."));
@@ -322,7 +295,6 @@ impl GridCg {
         }
     }
 
-    /// Upstream doInit().
     pub fn do_init(&mut self) {
         self.inited = true;
         self.iterations = 0;
@@ -359,7 +331,6 @@ impl GridCg {
         self.sigma = grid_dot_product(&self.tmp, &self.residual.clone()) as Real;
     }
 
-    /// Upstream iterate(): Err mirrors errMsg divergence throw.
     pub fn iterate(&mut self) -> Result<bool, Error> {
         if !self.inited { self.do_init(); }
         self.iterations += 1;
@@ -392,7 +363,6 @@ impl GridCg {
         Ok(true)
     }
 
-    /// Upstream solve(maxIter).
     pub fn solve(&mut self, max_iter: i32) -> Result<(), Error> {
         for _ in 0..max_iter {
             if !self.iterate()? { break; }
@@ -427,7 +397,6 @@ fn diffusion_max_iter(flags: &FlagGrid, fac: Real) -> i32 {
 }
 fn zero_like(g: &RealGrid) -> RealGrid { RealGrid::new(g.get_size(), g.is_3d()) }
 
-/// Upstream cgSolveDiffusion for a Real grid (alpha=0.25, fac=1.0, acc=1e-4 defaults upstream).
 pub fn cg_solve_diffusion_real(flags: &FlagGrid, u: &mut RealGrid, alpha: Real, cg_max_iter_fac: Real, cg_accuracy: Real) -> Result<(), Error> {
     let (a0, ai, aj, ak) = diffusion_setup(flags, alpha);
     let max_iter = diffusion_max_iter(flags, cg_max_iter_fac);
@@ -442,7 +411,6 @@ pub fn cg_solve_diffusion_real(flags: &FlagGrid, u: &mut RealGrid, alpha: Real, 
     res
 }
 
-/// Upstream cgSolveDiffusion for a Vec3 (or MAC) grid: per-component solves.
 pub fn cg_solve_diffusion_vec(flags: &FlagGrid, vec: &mut VecGrid, alpha: Real, cg_max_iter_fac: Real, cg_accuracy: Real) -> Result<(), Error> {
     let (a0, ai, aj, ak) = diffusion_setup(flags, alpha);
     let max_iter = diffusion_max_iter(flags, cg_max_iter_fac);
@@ -484,8 +452,6 @@ mod tests {
         fn apply_cycle(&mut self, dst: &mut RealGrid, var1: &RealGrid) { dst.copy_from(var1, true).unwrap(); }
     }
     fn poisson(n: i32) -> (FlagGrid, RealGrid, RealGrid, RealGrid, RealGrid, RealGrid) {
-        // SPD variant: pure Neumann Laplace is singular, so add the
-        // identity shift exactly like cgSolveDiffusion's diffusion matrix.
         let size = Vec3i::new(n, n, n);
         let mut flags = FlagGrid::flag_new(size, true);
         flags.init_domain(1, "xXyYzZ", "", "", "", None);
@@ -516,7 +482,7 @@ mod tests {
         assert!(dst[(2, 2, 2)].abs() < 1e-6, "{}", dst[(2, 2, 2)]);
         let mut dst2 = mk();
         apply_matrix_2d(&flags, &mut dst2, &src, &a0, &ai, &aj);
-        assert!((dst2[(2, 2, 2)] - 4.0).abs() < 1e-6); // 6i - 4i = 2i (A0 still counts z)
+        assert!((dst2[(2, 2, 2)] - 4.0).abs() < 1e-6);
     }
     #[test] fn cg_poisson_converges() {
         let size = Vec3i::new(7, 7, 7);

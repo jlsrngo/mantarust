@@ -1,20 +1,12 @@
-//! Port of upstream source/multigrid.h + multigrid.cpp (Dick et al. MG,
-//! without topology awareness, as upstream).
-//! Deviations: kernels -> sequential loops (multicolor GS order preserved
-//! by color; within a color upstream is parallel-but-independent);
-//! assertMsg -> panic with the same message; KERNEL(pts) index = flat id.
-//! Implements conjugategrad::MgPrecondition for the real GridMg.
 
 use crate::general::Error;
 use crate::grid::{FlagGrid, RealGrid};
 use crate::vectorbase::{vmax, vmax_sv, vmin, Real, Vec3i};
 
-/// Upstream VertexType enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum VertexType { VtInactive = 0, VtActive = 1, VtActiveTrivial = 2, VtRemoved = 3, VtZero = 4, VtFree = 5 }
 
-/// Upstream CoarseningPath.
 #[derive(Debug, Clone, Copy)]
 pub struct CoarseningPath {
     pub u: Vec3i,
@@ -31,7 +23,6 @@ pub struct CoarseningPath {
 struct HeapEntry { key: i32, prev: i32, next: i32 }
 impl HeapEntry { const EMPTY: HeapEntry = HeapEntry { key: -1, prev: -1, next: -1 }; }
 
-/// Upstream NKMinHeap (bucketed doubly-linked-list min heap).
 pub struct NkMinHeap {
     n: i32,
     k: i32,
@@ -114,7 +105,6 @@ impl NkMinHeap {
     }
 }
 
-/// Upstream class GridMg.
 pub struct GridMg {
     num_pre_smooth: i32,
     num_post_smooth: i32,
@@ -183,7 +173,6 @@ impl GridMg {
         let last = mg.a.len() - 1;
         mg.cg_tmp1[last] = vec![0.0; n]; mg.cg_tmp2[last] = vec![0.0; n];
         mg.cg_tmp3[last] = vec![0.0; n]; mg.cg_tmp4[last] = vec![0.0; n];
-        // Precalculate coarsening paths
         let p7 = [Vec3i::new(0, 0, 0), Vec3i::new(-1, 0, 0), Vec3i::new(1, 0, 0), Vec3i::new(0, -1, 0), Vec3i::new(0, 1, 0), Vec3i::new(0, 0, -1), Vec3i::new(0, 0, 1)];
         let v_ref = Vec3i::new(1, 1, 1);
         let dot139 = |v: Vec3i| v.x + 3 * v.y + 9 * v.z;
@@ -265,9 +254,7 @@ impl GridMg {
         (non_zero, trivial)
     }
 
-    /// Upstream setA (pointers -> references here).
     pub fn set_a(&mut self, pa0: &RealGrid, pai: &RealGrid, paj: &RealGrid, pak: &RealGrid) {
-        // knCopyA
         let ss0 = self.stencil_size0 as usize;
         for idx in 0..self.a[0].len() / ss0 {
             self.a[0][idx * ss0] = pa0.data()[idx];
@@ -275,7 +262,6 @@ impl GridMg {
             self.a[0][idx * ss0 + 2] = paj.data()[idx];
             if self.is_3d { self.a[0][idx * ss0 + 3] = pak.data()[idx]; }
         }
-        // knActivateVertices
         let mut non_zero_found = false;
         let mut trivial_found = false;
         for idx in 0..self.typ[0].len() {
@@ -301,7 +287,6 @@ impl GridMg {
         self.is_rhs_set = false;
     }
 
-    /// Upstream setRhs.
     pub fn set_rhs(&mut self, rhs: &RealGrid) {
         assert!(self.is_a_set, "GridMg::setRhs Error: A has not been set.");
         for idx in 0..self.b[0].len() {
@@ -351,7 +336,6 @@ impl GridMg {
                 }
             }
         }
-        // knActivateCoarseVertices (sequential conversions, as upstream)
         for t in self.typ[l].iter_mut() {
             if *t == VertexType::VtFree { *t = VertexType::VtRemoved; }
             if *t == VertexType::VtZero { *t = VertexType::VtActive; }
@@ -454,7 +438,6 @@ impl GridMg {
         let num_blocks = block_size.x * block_size.y * block_size.z;
         for c in 0..colors.len() {
             let color = if reversed { colors.len() - 1 - c } else { c };
-            // knSmoothColor sequential over blocks
             for bidx in 0..num_blocks {
                 let block_off = Vec3i::new(bidx % block_size.x, (bidx % (block_size.x * block_size.y)) / block_size.x, bidx / (block_size.x * block_size.y));
                 for off in &colors[color] {
@@ -701,7 +684,6 @@ impl GridMg {
         }
     }
 
-    /// Upstream doVCycle(dst, src=nullptr): returns residual norm after cycle.
     pub fn do_v_cycle(&mut self, dst: &mut RealGrid, src: Option<&RealGrid>) -> Real {
         assert!(self.is_a_set && self.is_rhs_set, "GridMg::doVCycle Error: A and/or rhs have not been set.");
         let max_level = self.a.len() - 1;

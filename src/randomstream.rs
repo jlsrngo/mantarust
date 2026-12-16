@@ -1,7 +1,3 @@
-//! Port of upstream source/util/randomstream.h (MTRand MT19937 +
-//! RandomStream wrapper). Based on Matsumoto/Nishimura/Cokus/Wagner.
-//! Default seeding uses SystemTime nanos + a process counter instead of
-//! /dev/urandom + time()/clock() hash (documented deviation).
 
 use crate::vectorbase::{normalize, Real, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,13 +6,11 @@ const N: usize = 624;
 const M: usize = 397;
 const SAVE_LEN: usize = N + 1;
 
-/// Upstream class MTRand.
 pub struct MtRand {
     state: [u32; N],
     p_next: usize,
     left: i32,
 }
-/// Output state size (upstream SAVE).
 pub const MT_SAVE_LEN: usize = SAVE_LEN;
 
 impl MtRand {
@@ -30,7 +24,6 @@ impl MtRand {
         m.seed_array(big_seed);
         m
     }
-    /// Upstream MTRand() auto-seed (SystemTime hash, see module doc).
     pub fn new_auto() -> Self {
         static DIFFER: AtomicU32 = AtomicU32::new(0);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
@@ -144,7 +137,6 @@ impl MtRand {
     }
 }
 
-/// Upstream class RandomStream (simple MTRand interface).
 pub struct RandomStream { mtr: MtRand }
 impl RandomStream {
     pub fn new(seed: i64) -> Self { Self { mtr: MtRand::new_seeded(seed as u32) } }
@@ -152,7 +144,6 @@ impl RandomStream {
     pub fn get_float(&mut self) -> f32 { self.mtr.rand() as f32 }
     pub fn get_float_range(&mut self, min: f32, max: f32) -> f32 { self.mtr.rand_n((max - min) as f64) as f32 + min }
     pub fn get_rand_norm(&mut self, mean: f32, var: f32) -> f32 { self.mtr.rand_norm(mean as f64, var as f64) as f32 }
-    /// Upstream getReal() (float precision build).
     pub fn get_real(&mut self) -> Real { self.get_float() }
     pub fn get_vec3(&mut self) -> Vec3 {
         let (a, b, c) = (self.get_real(), self.get_real(), self.get_real());

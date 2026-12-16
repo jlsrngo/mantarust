@@ -1,7 +1,4 @@
-//! Port of upstream source/util/mcubes.h (marching-cubes lookup tables).
-//! Tables generated mechanically from the upstream header values.
 
-/// Upstream mcEdges[24] (12 edges x 2 corner indices).
 pub const MC_EDGES: [[i32; 2]; 12] = [
     [0, 1],
     [1, 2],
@@ -20,7 +17,6 @@ pub const CUBIE_OFFSET_X: [i32; 8] = [0, 1, 1, 0, 0, 1, 1, 0];
 pub const CUBIE_OFFSET_Y: [i32; 8] = [0, 0, 1, 1, 0, 0, 1, 1];
 pub const CUBIE_OFFSET_Z: [i32; 8] = [0, 0, 0, 0, 1, 1, 1, 1];
 
-/// Upstream mcEdgeTable[256] (bitmask of intersected edges per cube case).
 pub const MC_EDGE_TABLE: [i32; 256] = [
 0, 265, 515, 778, 1030, 1295, 1541, 1804,
 2060, 2309, 2575, 2822, 3082, 3331, 3593, 3840,
@@ -56,7 +52,6 @@ pub const MC_EDGE_TABLE: [i32; 256] = [
 1804, 1541, 1295, 1030, 778, 515, 265, 0,
 ];
 
-/// Upstream mcTriTable[256][16] (triangle edge indices, -1 terminated).
 pub const MC_TRI_TABLE: [[i32; 16]; 256] = [
     [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1],
     [0, 8, 3, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1],

@@ -1,28 +1,18 @@
-//! Port of upstream source/mesh.h + mesh.cpp (core mesh container).
-//! Deferred: load/save (fileio step), advectInGrid (integrator util step),
-//! meshSDF/computeLevelset/applyMeshToGrid (next sub-commit),
-//! fromShape/generateMesh wiring (shapes completion, mesh step 14d),
-//! Python create() (pwrapper phase). MeshData grid-source sampling:
-//! concrete init_new_value_source() for Real/Vec3; trait-object
-//! update_data_fields() zeroes (documented deviation).
 
 use crate::general::{clamp as scalar_clamp, Error, IndexInt, SafeDivide};
 use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
 use crate::vectorbase::{clamp_vec3, cross, dot, get_normalized, norm, norm_square, normalize, to_vec3d, Real, Vec3, Vec3i};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Upstream Mesh::NodeFlags.
 pub const NF_NONE: i32 = 0;
 pub const NF_FIXED: i32 = 1;
 pub const NF_MARKED: i32 = 2;
 pub const NF_KILLME: i32 = 4;
 pub const NF_COLLIDE: i32 = 8;
-/// Upstream Mesh::FaceFlags.
 pub const FF_NONE: i32 = 0;
 pub const FF_DOUBLED: i32 = 1;
 pub const FF_MARKED: i32 = 2;
 
-/// Upstream struct Node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Node {
     pub flags: i32,
@@ -36,7 +26,6 @@ impl Node {
     pub fn new(pos: Vec3) -> Self { Self { flags: 0, pos, normal: Vec3::ZERO } }
 }
 
-/// Upstream struct Triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Triangle {
     pub c: [i32; 3],
@@ -49,7 +38,6 @@ impl Triangle {
     pub fn new(n0: i32, n1: i32, n2: i32) -> Self { Self { c: [n0, n1, n2], flags: 0 } }
 }
 
-/// Upstream struct Corner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Corner {
     pub tri: i32,
@@ -65,14 +53,12 @@ impl Corner {
     pub fn new(tri: i32, node: i32) -> Self { Self { tri, node, opposite: -1, next: -1, prev: -1 } }
 }
 
-/// Upstream struct OneRing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OneRing {
     pub nodes: BTreeSet<i32>,
     pub tris: BTreeSet<i32>,
 }
 
-/// Values usable in SimpleNodeChannel interpolation (upstream vortexsheet semantics).
 pub trait NodeChanVal: Clone + Default {
     fn interp_new(a: &Self, b: &Self, alpha: Real) -> Self;
     fn merge_val(a: &Self, b: &Self) -> Self;
@@ -92,7 +78,6 @@ impl NodeChanVal for Vec3 {
     fn merge_val(a: &Self, b: &Self) -> Self { 0.5 * (*a + *b) }
 }
 
-/// Upstream NodeChannel interface.
 pub trait NodeChannel {
     fn resize_chan(&mut self, num: usize);
     fn size_chan(&self) -> usize;
@@ -101,7 +86,6 @@ pub trait NodeChannel {
     fn merge_with(&mut self, node: usize, delnode: usize, alpha: Real);
     fn renumber(&mut self, new_index: &[i32], newsize: usize);
 }
-/// Upstream template<class T> struct SimpleNodeChannel.
 #[derive(Debug, Clone)]
 pub struct SimpleNodeChannel<T: NodeChanVal> { pub data: Vec<T> }
 impl<T: NodeChanVal> SimpleNodeChannel<T> {
@@ -117,7 +101,7 @@ impl<T: NodeChanVal + 'static> NodeChannel for SimpleNodeChannel<T> {
         self.data.push(v);
     }
     fn merge_with(&mut self, node: usize, delnode: usize, alpha: Real) {
-        let _ = alpha; // upstream vortexsheet mergeWith uses fixed 0.5
+        let _ = alpha;
         let v = T::merge_val(&self.data[node].clone(), &self.data[delnode].clone());
         self.data[node] = v;
     }
@@ -133,7 +117,6 @@ impl<T: NodeChanVal + 'static> NodeChannel for SimpleNodeChannel<T> {
     }
 }
 
-/// Upstream TriChannel interface.
 pub trait TriChannel {
     fn resize_chan(&mut self, num: usize);
     fn size_chan(&self) -> usize;
@@ -142,7 +125,6 @@ pub trait TriChannel {
     fn add_split(&mut self, from: usize, alpha: Real);
     fn remove_tri_chan(&mut self, tri: usize);
 }
-/// Upstream template<class T> struct SimpleTriChannel.
 #[derive(Debug, Clone)]
 pub struct SimpleTriChannel<T: Clone + Default> { pub data: Vec<T> }
 impl<T: Clone + Default> SimpleTriChannel<T> {
@@ -164,13 +146,11 @@ impl<T: Clone + Default + 'static> TriChannel for SimpleTriChannel<T> {
     }
 }
 
-/// Upstream MeshDataBase::MdataType tags.
 pub trait MdataTypeTag { const TYPE: i32; }
 impl MdataTypeTag for Real { const TYPE: i32 = 1; }
 impl MdataTypeTag for i32 { const TYPE: i32 = 2; }
 impl MdataTypeTag for Vec3 { const TYPE: i32 = 4; }
 
-/// Upstream MeshDataBase interface (subset used by Mesh).
 pub trait MeshDataBase {
     fn add_entry(&mut self);
     fn resize_mdata(&mut self, s: usize);
@@ -178,11 +158,9 @@ pub trait MeshDataBase {
     fn get_type_mdata(&self) -> i32;
     fn size_nodes_mdata(&self) -> usize;
     fn clone_box_mdata(&self) -> Box<dyn MeshDataBase>;
-    /// Upstream initNewValue (no-source semantics through trait objects).
     fn init_new_value(&mut self, idx: usize, pos: Vec3);
 }
 
-/// Upstream template<class T> class MeshDataImpl.
 #[derive(Debug, Clone)]
 pub struct MeshDataImpl<T> {
     pub data: Vec<T>,
@@ -195,7 +173,6 @@ impl<T: Clone + Default> MeshDataImpl<T> {
     pub fn size(&self) -> usize { self.data.len() }
     pub fn get(&self, idx: usize) -> &T { &self.data[idx] }
     pub fn get_mut(&mut self, idx: usize) -> &mut T { &mut self.data[idx] }
-    /// Upstream clear(): zero entries, keep size.
     pub fn clear_zero(&mut self) { for v in self.data.iter_mut() { *v = T::default(); } }
     pub fn set_const(&mut self, s: T) { for v in self.data.iter_mut() { *v = s.clone(); } }
     pub fn set_const_range(&mut self, s: T, begin: i32, end: i32) {
@@ -222,7 +199,6 @@ impl<T: Clone + Default + MdataTypeTag + 'static> MeshDataBase for MeshDataImpl<
 }
 
 impl MeshDataImpl<Real> {
-    /// Upstream setSource (owned clone of the grid here).
     pub fn set_source(&mut self, grid: &RealGrid, is_mac: bool) { self.source = Some(grid.clone()); self.source_is_mac = is_mac; let _ = is_mac; }
     pub fn init_new_value_source(&mut self, idx: usize, pos: Vec3) {
         self.data[idx] = match &self.source { None => 0.0, Some(g) => g.get_interpolated(pos) };
@@ -313,18 +289,14 @@ impl MeshDataImpl<i32> {
     pub fn sum_magnitude(&self) -> Real { self.data.iter().map(|v| (*v as Real).abs()).sum() }
 }
 
-/// Upstream alias MeshDataImpl<Real>.
 pub type MdataReal = MeshDataImpl<Real>;
-/// Upstream alias MeshDataImpl<Vec3>.
 pub type MdataVec3 = MeshDataImpl<Vec3>;
-/// Upstream alias MeshDataImpl<int>.
 pub type MdataInt = MeshDataImpl<i32>;
 
 impl SafeDivide for Vec3 {
     fn safe_divide(self, b: Self) -> Self { crate::vectorbase::safe_divide_vec3(self, b) }
 }
 
-/// Upstream class Mesh (core container; see module doc for deferred parts).
 #[derive(Default)]
 pub struct Mesh {
     pub nodes: Vec<Node>,
@@ -377,7 +349,6 @@ impl Mesh {
         (self.get_node_pos(t, 0) + self.get_node_pos(t, 1) + self.get_node_pos(t, 2)) / 3.0
     }
 
-    /// Upstream clear().
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.tris.clear();
@@ -388,7 +359,6 @@ impl Mesh {
         for m in self.mdata.iter_mut() { m.resize_mdata(0); }
     }
 
-    /// Upstream Mesh::clone (deep copy; channels cloned via clone_box).
     pub fn clone_mesh(&self) -> Mesh {
         Mesh {
             nodes: self.nodes.clone(),
@@ -400,7 +370,6 @@ impl Mesh {
             mdata: self.mdata.iter().map(|m| m.clone_box_mdata()).collect(),
         }
     }
-    /// Upstream operator= channel-count check (then deep copy).
     pub fn copy_from(&mut self, o: &Mesh) -> Result<(), Error> {
         if self.node_channels.len() != o.node_channels.len() || self.tri_channels.len() != o.tri_channels.len() {
             return Err(Error::new("can't copy mesh, channels not identical"));
@@ -410,7 +379,6 @@ impl Mesh {
         Ok(())
     }
 
-    /// Upstream computeCenterOfMass (returns (volume, center)).
     pub fn compute_center_of_mass(&self) -> (Real, Vec3) {
         let mut vol = 0f64;
         let mut cmd = to_vec3d(Vec3::ZERO);
@@ -439,7 +407,6 @@ impl Mesh {
         Ok(())
     }
 
-    /// Upstream rebuildCorners(from, to) — Err when a corner lacks an opposite.
     pub fn rebuild_corners(&mut self, from: i32, to: i32) -> Result<(), Error> {
         let to = if to < 0 { self.tris.len() as i32 } else { to };
         self.corners.resize(3 * self.tris.len(), Corner::default());
@@ -478,7 +445,6 @@ impl Mesh {
         Ok(())
     }
 
-    /// Upstream rebuildLookup(from, to).
     pub fn rebuild_lookup(&mut self, from: i32, to: i32) {
         let full = from == 0 && to < 0;
         let to = if to < 0 { self.tris.len() as i32 } else { to };
@@ -495,14 +461,12 @@ impl Mesh {
         }
     }
 
-    /// Upstream addNode.
     pub fn add_node(&mut self, a: Node) -> i32 {
         self.nodes.push(a);
         if self.ring.len() < self.nodes.len() { self.ring.resize(self.nodes.len(), OneRing::default()); }
         self.add_all_mdata();
         (self.nodes.len() - 1) as i32
     }
-    /// Upstream addTri (ring update; corners are built by rebuildCorners).
     pub fn add_tri(&mut self, a: Triangle) -> i32 {
         self.tris.push(a);
         for c in 0..3 {
@@ -518,12 +482,9 @@ impl Mesh {
         (self.tris.len() - 1) as i32
     }
     pub fn add_corner(&mut self, a: Corner) { self.corners.push(a); }
-    /// Upstream addNodeChannel.
     pub fn add_node_channel(&mut self, c: Box<dyn NodeChannel>) { self.node_channels.push(c); self.rebuild_channels(); }
-    /// Upstream addTriChannel.
     pub fn add_tri_channel(&mut self, c: Box<dyn TriChannel>) { self.tri_channels.push(c); self.rebuild_channels(); }
 
-    /// Upstream computeVertexNormals.
     pub fn compute_vertex_normals(&mut self) {
         for n in self.nodes.iter_mut() { n.normal = Vec3::ZERO; }
         for t in 0..self.tris.len() as i32 {
@@ -532,9 +493,6 @@ impl Mesh {
             let (l0, l1, l2) = (norm_square(n0), norm_square(n1), norm_square(n2));
             let nm = cross(n0, n1);
             let tr = self.tris[t as usize].c;
-            // upstream: scalar operator* is templated on the scalar type,
-            // so nm * (1.0/(l0*l2)) multiplies in double and only then
-            // rounds each component to Real (bit-exact vs the C++ build)
             let term = |prod: Real| -> Vec3 {
                 let w = 1.0f64 / prod as f64;
                 Vec3::new((nm.x as f64 * w) as Real, (nm.y as f64 * w) as Real, (nm.z as f64 * w) as Real)
@@ -548,7 +506,6 @@ impl Mesh {
 
     pub fn scale(&mut self, s: Vec3) { for n in self.nodes.iter_mut() { n.pos *= s; } }
     pub fn offset(&mut self, o: Vec3) { for n in self.nodes.iter_mut() { n.pos += o; } }
-    /// Upstream rotate(thetas) (radians; rotations about x, then y (sign-flipped), then z).
     pub fn rotate(&mut self, thetas: Vec3) {
         let rot = |mesh: &mut Mesh, theta: Real, first_axis: usize, second_axis: usize| {
             if theta == 0.0 { return; }
@@ -566,7 +523,6 @@ impl Mesh {
         rot(self, thetas.z, 0, 1);
     }
 
-    /// Upstream computeVelocity(oldMesh, vel) — is_2d from the solver upstream.
     pub fn compute_velocity(&self, old: &Mesh, vel: &mut VecGrid, is_2d: bool) {
         if old.nodes.len() != self.nodes.len() { return; }
         let mut counter = VecGrid::new(vel.get_size(), vel.is_3d());
@@ -580,7 +536,6 @@ impl Mesh {
         vel.safe_divide(&counter);
     }
 
-    /// Upstream removeTriFromLookup.
     pub fn remove_tri_from_lookup(&mut self, tri: i32) {
         let tr = self.tris[tri as usize];
         for c in 0..3 {
@@ -589,7 +544,6 @@ impl Mesh {
         }
     }
 
-    /// Upstream removeTri (swap-with-last; ring fixups as upstream).
     pub fn remove_tri(&mut self, tri: i32) {
         let last = self.tris.len() as i32 - 1;
         if tri != last {
@@ -619,7 +573,6 @@ impl Mesh {
         self.corners.resize(n, Corner::default());
     }
 
-    /// Upstream mergeNode(node, delnode).
     pub fn merge_node(&mut self, node: i32, delnode: i32) {
         let ring_nodes: Vec<i32> = self.ring[delnode as usize].nodes.iter().copied().collect();
         for it in &ring_nodes {
@@ -644,7 +597,6 @@ impl Mesh {
         for ch in self.node_channels.iter_mut() { ch.merge_with(node as usize, delnode as usize, 0.5); }
     }
 
-    /// Upstream removeNodes(deletedNodes) (swap-with-tail renumbering).
     pub fn remove_nodes(&mut self, deleted_nodes: &[i32]) {
         let newsize = (self.nodes.len() - deleted_nodes.len()) as i32;
         let mut new_index = vec![0i32; deleted_nodes.len()];
@@ -713,7 +665,6 @@ impl Mesh {
         }
     }
 
-    /// Upstream fastNodeLookupRebuild(corner).
     pub fn fast_node_lookup_rebuild(&mut self, corner: i32) -> Result<(), Error> {
         let node = self.corners[corner as usize].node as usize;
         self.ring[node].nodes.clear();
@@ -739,7 +690,6 @@ impl Mesh {
         Ok(())
     }
 
-    /// Upstream sanityCheck(strict, deletedNodes, taintedTris).
     pub fn sanity_check(&self, strict: bool, deleted_nodes: Option<&[i32]>, tainted_tris: Option<&BTreeSet<i32>>) -> Result<(), Error> {
         let (nodes, tris) = (self.nodes.len() as i32, self.tris.len() as i32);
         let corners = 3 * tris;
@@ -799,13 +749,11 @@ impl Mesh {
         Ok(())
     }
 
-    // --- mesh data fields ---
     pub fn register_mdata_box(&mut self, m: Box<dyn MeshDataBase>) { self.mdata.push(m); }
     pub fn register_mdata_real(&mut self, data: Vec<Real>) { self.mdata.push(Box::new(MeshDataImpl::<Real>::from_data(data))); }
     pub fn register_mdata_vec3(&mut self, data: Vec<Vec3>) { self.mdata.push(Box::new(MeshDataImpl::<Vec3>::from_data(data))); }
     pub fn register_mdata_int(&mut self, data: Vec<i32>) { self.mdata.push(Box::new(MeshDataImpl::<i32>::from_data(data))); }
     pub fn add_all_mdata(&mut self) { for m in self.mdata.iter_mut() { m.add_entry(); } }
-    /// Upstream updateDataFields (trait-object version: initNewValue per node).
     pub fn update_data_fields(&mut self) {
         let positions: Vec<Vec3> = self.nodes.iter().map(|n| n.pos).collect();
         for id in 0..positions.len() {
@@ -820,15 +768,8 @@ impl std::fmt::Debug for Mesh {
     }
 }
 
-/// Shared sanity maps type used by edgecollapse (upstream map<int,bool>).
 pub type TaintedTris = BTreeMap<i32, bool>;
 
-// ---------------------------------------------------------------------------
-// Part 14c: meshSDF rasterization + levelset-from-mesh
-// (upstream mesh.cpp rasterization section). parent_grid_size parameter
-// replaces the FluidSolver parent (mult factor), as upstream derives it
-// from mesh.getParent()->getGridSize().
-// ---------------------------------------------------------------------------
 
 use crate::levelset::levelset_new;
 
@@ -838,7 +779,6 @@ fn c_index(pos: Vec3, s: Vec3i) -> i64 {
     (p.x + s.x * (p.y + s.y * p.z)) as i64
 }
 
-/// Upstream meshSDF(mesh, levelset, sigma, cutoff).
 pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Real, parent_grid_size: Vec3i) {
     let mut cutoff = cutoff_in;
     if cutoff < 0.0 { cutoff = 2.0 * sigma; }
@@ -885,20 +825,17 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
         }
     }
     levelset.set_const(-cutoff);
-    // 1. count sources per cell
     let mut src_per_cell = vec![0i32; levelset.len()];
     let mut src_cell_start = vec![0i32; levelset.len()];
     for c in &center {
         let idx = c_index(*c, grid_res);
         if idx >= 0 { src_per_cell[idx as usize] += 1; }
     }
-    // 2. start index lookup (flat order = FOR_IJK order)
     let mut cnt = 0i32;
     for idx in 0..src_cell_start.len() {
         src_cell_start[idx] = cnt;
         cnt += src_per_cell[idx];
     }
-    // 3. reorder sources
     let mut reorder_pos = vec![Vec3::ZERO; center.len()];
     let mut reorder_normal = vec![Vec3::ZERO; center.len()];
     {
@@ -917,7 +854,6 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
     let cutoff2 = cutoff * cutoff;
     let isigma2 = 1.0 / (sigma * sigma);
     let int_radius = (cutoff + 0.5) as i32;
-    // SDFKernel
     let (sx, sy, sz) = (grid_res.x, grid_res.y, grid_res.z);
     for cell_z in 0..sz {
         for cell_y in 0..sy {
@@ -958,7 +894,6 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
             }
         }
     }
-    // floodfill outside (upstream stack algorithm)
     let mut outside: Vec<Vec3i> = Vec::new();
     for k in 0..sz {
         for j in 0..sy {
@@ -979,17 +914,14 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
 }
 
 impl Mesh {
-    /// Upstream Mesh::computeLevelset(levelset, sigma, cutoff=-1).
     pub fn compute_levelset(&self, levelset: &mut RealGrid, sigma: Real, cutoff: Real, parent_grid_size: Vec3i) {
         mesh_sdf(self, levelset, sigma, cutoff, parent_grid_size);
     }
-    /// Upstream Mesh::getLevelset(sigma, cutoff=-1).
     pub fn get_levelset(&self, sigma: Real, cutoff: Real, parent_grid_size: Vec3i) -> RealGrid {
         let mut phi = levelset_new(parent_grid_size, parent_grid_size.z > 1);
         mesh_sdf(self, &mut phi, sigma, cutoff, parent_grid_size);
         phi
     }
-    /// Upstream Mesh::applyMeshToGrid (typed grid; MAC handled as Vec3 grid).
     pub fn apply_mesh_to_grid<T: Clone>(&self, grid: &mut Grid<T>, value: T, respect_flags: Option<&FlagGrid>, cutoff: Real, mesh_sigma: Real, parent_grid_size: Vec3i) {
         let mut sdf = levelset_new(grid.get_size(), grid.is_3d());
         mesh_sdf(self, &mut sdf, mesh_sigma, cutoff, parent_grid_size);
@@ -1005,7 +937,6 @@ impl Mesh {
 mod mesh_sdf_tests {
     use super::*;
     fn big_tetra() -> Mesh {
-        // axis-aligned cube [3,6]^3, outward windings
         let mut m = Mesh::new();
         for v in [Vec3::new(3.0,3.0,3.0), Vec3::new(6.0,3.0,3.0), Vec3::new(6.0,6.0,3.0), Vec3::new(3.0,6.0,3.0),
                   Vec3::new(3.0,3.0,6.0), Vec3::new(6.0,3.0,6.0), Vec3::new(6.0,6.0,6.0), Vec3::new(3.0,6.0,6.0)] {
@@ -1032,7 +963,7 @@ mod mesh_sdf_tests {
         assert_eq!(g[(8, 8, 8)], 0);
         let small = Mesh::new();
         let mut phi3 = levelset_new(Vec3i::new(4, 4, 4), true);
-        mesh_sdf(&small, &mut phi3, 1.0, 2.0, Vec3i::new(4, 4, 4)); // no nodes: must not panic
+        mesh_sdf(&small, &mut phi3, 1.0, 2.0, Vec3i::new(4, 4, 4));
         assert!(phi3.data().iter().all(|v| v.is_finite()));
     }
 }#[cfg(test)]
@@ -1122,7 +1053,7 @@ mod tests {
         let mut m2 = tetra();
         m2.rebuild_corners(0, -1).unwrap();
         m2.rebuild_lookup(0, -1);
-        m2.add_node(Node::new(Vec3::new(2.0, 2.0, 2.0))); // isolated node 4
+        m2.add_node(Node::new(Vec3::new(2.0, 2.0, 2.0)));
         m2.remove_nodes(&[4]);
         assert_eq!(m2.num_nodes(), 4);
         m2.sanity_check(true, None, None).unwrap();

@@ -1,8 +1,3 @@
-//! Port of upstream source/particle.h + particle.cpp.
-//! ParticleBase/ParticleSystem templates -> one owned ParticleSystem<S>
-//! struct (S: PartLike). save/load (uni/vdb/gz) deferred to fileio step.
-//! projectOutside uses a fresh RandomStream(3123984) per call (upstream
-//! keeps a static stream across calls).
 
 use crate::general::{clamp as scalar_clamp, Error, IndexInt, SafeDivide};
 use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
@@ -11,13 +6,11 @@ use crate::mesh::MdataTypeTag;
 use crate::randomstream::RandomStream;
 use crate::vectorbase::{clamp_vec3, normalize, Real, Vec3, Vec3i};
 
-/// Upstream ParticleBase::SystemType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum SystemType { Base = 0, Particle = 1, Vortex = 2, Filament = 3, Flip = 4, Turbulence = 5, Index = 6 }
 impl SystemType { pub const fn as_i32(self) -> i32 { self as i32 } }
 
-/// Upstream ParticleBase::ParticleStatus bits.
 pub const PNONE: i32 = 0;
 pub const PNEW: i32 = 1 << 0;
 pub const PSPRAY: i32 = 1 << 1;
@@ -26,17 +19,14 @@ pub const PFOAM: i32 = 1 << 3;
 pub const PTRACER: i32 = 1 << 4;
 pub const PDELETE: i32 = 1 << 10;
 pub const PINVALID: i32 = 1 << 30;
-/// Upstream DELETE_PART compression chunk divisor.
 pub const DELETE_PART: i64 = 20;
 
-/// Particle element requirements (upstream: at least flag+pos fields).
 pub trait PartLike: ParticleLike + Clone + Default {
     fn flag_part(&self) -> i32;
     fn set_flag_part(&mut self, f: i32);
     fn system_type() -> i32;
 }
 
-/// Upstream struct BasicParticleData.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BasicParticleData {
     pub pos: Vec3,
@@ -55,7 +45,6 @@ impl PartLike for BasicParticleData {
     fn system_type() -> i32 { SystemType::Particle.as_i32() }
 }
 
-/// Upstream struct ParticleIndexData (pos/flag are statics upstream; unused).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParticleIndexData {
     pub source_index: IndexInt,
@@ -70,7 +59,6 @@ impl PartLike for ParticleIndexData {
     fn system_type() -> i32 { SystemType::Index.as_i32() }
 }
 
-/// Upstream ParticleDataBase interface.
 pub trait ParticleDataBase {
     fn add_entry(&mut self);
     fn resize_pdata(&mut self, s: usize);
@@ -82,7 +70,6 @@ pub trait ParticleDataBase {
     fn entry_string(&self, i: usize) -> String;
 }
 
-/// Upstream template<class T> class ParticleDataImpl.
 #[derive(Debug, Clone)]
 pub struct ParticleDataImpl<T> {
     pub data: Vec<T>,
@@ -226,19 +213,14 @@ impl ParticleDataImpl<i32> {
     pub fn sum_magnitude(&self) -> Real { self.data.iter().map(|v| (*v as Real).abs()).sum() }
 }
 
-/// Upstream alias ParticleDataImpl<int>.
 pub type PdataInt = ParticleDataImpl<i32>;
-/// Upstream alias ParticleDataImpl<Real>.
 pub type PdataReal = ParticleDataImpl<Real>;
-/// Upstream alias ParticleDataImpl<Vec3>.
 pub type PdataVec3 = ParticleDataImpl<Vec3>;
 
-/// Upstream countParticles(t, flag) (declared in particle.h).
 pub fn count_particles(t: &ParticleDataImpl<i32>, flag: i32) -> i32 {
     t.data.iter().filter(|v| **v & flag != 0).count() as i32
 }
 
-/// Upstream template<class S> class ParticleSystem (+ParticleBase fields).
 pub struct ParticleSystem<S: PartLike> {
     pub data: Vec<S>,
     deletes: i64,
@@ -317,7 +299,6 @@ impl<S: PartLike> ParticleSystem<S> {
     pub fn do_compress(&mut self) {
         if self.deletes > self.delete_chunk { self.compress(); }
     }
-    /// Upstream compress() (swap-with-tail removal).
     pub fn compress(&mut self) {
         let mut next_read = self.data.len() as i64;
         for i in 0..self.data.len() as i64 {
@@ -375,7 +356,6 @@ impl<S: PartLike> ParticleSystem<S> {
             p.set_pos(np);
         }
     }
-    /// Upstream clone() (compress first if allowed, then deep copy).
     pub fn clone_system(&mut self) -> ParticleSystem<S> {
         if self.allow_compress { self.compress(); }
         ParticleSystem {
@@ -387,7 +367,6 @@ impl<S: PartLike> ParticleSystem<S> {
             name: self.name.clone(),
         }
     }
-    /// Upstream infoString().
     pub fn info_string(&self) -> String {
         let mut s = format!("ParticleSys '{}'\n-> ", self.name);
         if self.num_pdata() > 0 { s += &format!("pdata: {}", self.num_pdata()); }
@@ -395,7 +374,6 @@ impl<S: PartLike> ParticleSystem<S> {
         s
     }
 
-    /// Upstream advectInGrid(flags, vel, mode, deleteInObstacle, stopInObstacle, skipNew, ptype, exclude, dt).
     pub fn advect_in_grid(&mut self, flags: &FlagGrid, vel: &VecGrid, mode: i32, delete_in_obstacle: bool, stop_in_obstacle: bool, skip_new: bool, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, dt: Real) -> Result<(), Error> {
         let pos_old: Vec<Vec3> = if !delete_in_obstacle {
             self.data.iter().map(|p| p.pos()).collect()
@@ -454,14 +432,13 @@ impl<S: PartLike> ParticleSystem<S> {
             self.data[idx].set_pos(pos);
         }
     }
-    /// Upstream projectOutside(gradient).
     pub fn project_outside(&mut self, gradient: &VecGrid) {
         let mut rand = RandomStream::new(3123984);
         for idx in 0..self.data.len() {
             if !self.is_active(idx as i64) { continue; }
             let mut p = self.data[idx].pos();
             if gradient.is_in_bounds_vec3(p, 0) {
-                let mut n = gradient.get_interpolated(p); // centered grid (upstream Grid<Vec3>::getInterpolated)
+                let mut n = gradient.get_interpolated(p);
                 let dist = normalize(&mut n);
                 let dx = n * (-dist + 0.1 * (1.0 + rand.get_real()));
                 p += dx;
@@ -473,7 +450,6 @@ impl<S: PartLike> ParticleSystem<S> {
             self.data[idx].set_pos(clamp_vec3(p, lo, hi));
         }
     }
-    /// Upstream projectOutOfBnd(flags, bnd, plane, ptype, exclude).
     pub fn project_out_of_bnd(&mut self, flags: &FlagGrid, bnd: Real, plane: &str, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
         let mut axis = [false; 6];
         for c in plane.chars() {
@@ -504,7 +480,6 @@ impl<S: PartLike> ParticleSystem<S> {
     }
 }
 
-/// Upstream bisectBacktracePos helper.
 pub fn bisect_backtrace_pos(flags: &FlagGrid, oldp: Vec3, newp: Vec3) -> Vec3 {
     let mut s = 0.0f32;
     for i in 1..5 {
@@ -515,14 +490,12 @@ pub fn bisect_backtrace_pos(flags: &FlagGrid, oldp: Vec3, newp: Vec3) -> Vec3 {
 }
 
 impl ParticleSystem<BasicParticleData> {
-    /// Upstream BasicParticleSystem ctor (mAllowCompress=false).
     pub fn basic_new() -> Self {
         let mut s = Self::new();
         s.allow_compress = false;
         s
     }
     pub fn add_particle(&mut self, pos: Vec3) -> IndexInt { self.add(BasicParticleData::new(pos)) }
-    /// Upstream printParts (returns string instead of debMsg).
     pub fn print_parts(&self, start: i32, stop: i32, print_index: bool) -> String {
         let s = if start > 0 { start } else { 0 };
         let e = if stop > 0 { stop } else { self.data.len() as i32 };
@@ -535,7 +508,6 @@ impl ParticleSystem<BasicParticleData> {
         }
         out
     }
-    /// Upstream readParticles(from) with position transform.
     pub fn read_particles(&mut self, from: &ParticleSystem<BasicParticleData>, dim_old: Vec3i, dim_new: Vec3i) {
         self.resize_all(from.size());
         for i in 0..self.data.len() {
@@ -545,18 +517,14 @@ impl ParticleSystem<BasicParticleData> {
     }
 }
 
-/// Upstream BasicParticleSystem alias.
 pub type BasicParticleSystem = ParticleSystem<BasicParticleData>;
-/// Upstream ParticleIndexSystem alias.
 pub type ParticleIndexSystem = ParticleSystem<ParticleIndexData>;
 
-/// Segment requirements for ConnectedParticleSystem (upstream CON).
 pub trait SegLike: Clone + Default {
     fn seg_flag(&self) -> i32;
     fn renumber_seg(&mut self, renumber: &[i64]);
 }
 
-/// Upstream template<class DATA,class CON> class ConnectedParticleSystem.
 pub struct ConnectedParticleSystem<DATA: PartLike, CON: SegLike> {
     pub base: ParticleSystem<DATA>,
     pub segments: Vec<CON>,
@@ -565,7 +533,6 @@ impl<DATA: PartLike, CON: SegLike> ConnectedParticleSystem<DATA, CON> {
     pub fn new() -> Self { Self { base: ParticleSystem::new(), segments: Vec::new() } }
     pub fn is_seg_active(&self, i: i32) -> bool { self.segments[i as usize].seg_flag() & PDELETE == 0 }
     pub fn seg_size(&self) -> i32 { self.segments.len() as i32 }
-    /// Upstream ConnectedParticleSystem::compress (pdata NOT resized upstream).
     pub fn compress_connected(&mut self) {
         let sz = self.base.size();
         let mut renumber_back = vec![-1i64; sz.max(0) as usize];
@@ -691,7 +658,7 @@ mod tests {
         assert_eq!(pd.data, vec![2.0, 4.0, 3.0]);
         pd.clamp(2.5, 3.5);
         assert_eq!(pd.data, vec![2.5, 3.5, 3.0]);
-        assert_eq!(count_particles(&PdataInt::from_data(vec![1, 2, 3]), 2), 2); // 2&2 and 3&2
+        assert_eq!(count_particles(&PdataInt::from_data(vec![1, 2, 3]), 2), 2);
         let mut s3 = ParticleSystem::basic_new();
         s3.add_particle(Vec3::new(2.0, 2.0, 2.0));
         s3.transform_positions(Vec3i::new(10, 10, 10), Vec3i::new(20, 10, 10));

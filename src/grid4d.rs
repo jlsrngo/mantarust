@@ -1,9 +1,3 @@
-//! Port of upstream source/grid4d.h + grid4d.cpp.
-//! Upstream sizes/dx come from a 3D FluidSolver with fourthDim>0
-//! (assert "To use 4d grids create a 3d solver with fourthDim>0");
-//! here size is a constructor parameter and that assert is not enforced.
-//! dx ignores the t dimension upstream (loop c<3) — kept.
-//! Deferred: save/load (fileio step), printGrid (gui/debug step).
 
 use crate::general::{clamp as scalar_clamp, Error, IndexInt, SafeDivide};
 use crate::grid::Grid;
@@ -13,13 +7,11 @@ use crate::vector4d::{clamp_vec4, interpol4d, norm_square4, Vec4, Vec4i};
 use crate::vectorbase::{clamp_vec3, norm_square, Real, Vec3, Vec3i};
 use std::ops::{AddAssign, Deref, DerefMut, Index, IndexMut, Mul, MulAssign, SubAssign};
 
-/// Upstream Grid4dBase::Grid4dType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum Grid4dType { TypeNone = 0, TypeReal = 1, TypeInt = 2, TypeVec3 = 4, TypeVec4 = 8 }
 impl Grid4dType { pub const fn as_i32(self) -> i32 { self as i32 } }
 
-/// Upstream class Grid4dBase (without FluidSolver/PbClass parent).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid4dBase {
     m_type: i32,
@@ -30,8 +22,6 @@ pub struct Grid4dBase {
     pub name: String,
 }
 impl Grid4dBase {
-    /// Mirrors Grid4d construction: strideZ=sx*sy, strideT=strideZ*sz,
-    /// dx = 1/max(sx,sy,sz) (t ignored).
     pub fn new(size: Vec4i) -> Self {
         let m_stride_z = size.x as IndexInt * size.y as IndexInt;
         let m_stride_t = m_stride_z * size.z as IndexInt;
@@ -88,30 +78,25 @@ impl Grid4dBase {
     pub fn index_pos(&self, p: Vec4i) -> IndexInt { self.index(p.x, p.y, p.z, p.t) }
 }
 
-/// Upstream calcGridSizeFactor4d(Vec4i, Vec4i).
 pub fn calc_grid_size_factor4d(s1: Vec4i, s2: Vec4i) -> Vec4 {
     Vec4::new(s1.x as Real / s2.x as Real, s1.y as Real / s2.y as Real, s1.z as Real / s2.z as Real, s1.t as Real / s2.t as Real)
 }
-/// Upstream calcGridSizeFactor4d(Vec4, Vec4).
 pub fn calc_grid_size_factor4d_f(s1: Vec4, s2: Vec4) -> Vec4 {
     Vec4::new(s1.x / s2.x, s1.y / s2.y, s1.z / s2.z, s1.t / s2.t)
 }
 
-/// Upstream typeList<T>() for 4d grids.
 pub trait Grid4dCellType { const GRID4D_TYPE: i32; }
 impl Grid4dCellType for Real { const GRID4D_TYPE: i32 = Grid4dType::TypeReal.as_i32(); }
 impl Grid4dCellType for i32 { const GRID4D_TYPE: i32 = Grid4dType::TypeInt.as_i32(); }
 impl Grid4dCellType for Vec3 { const GRID4D_TYPE: i32 = Grid4dType::TypeVec3.as_i32(); }
 impl Grid4dCellType for Vec4 { const GRID4D_TYPE: i32 = Grid4dType::TypeVec4.as_i32(); }
 
-/// Upstream template<class T> class Grid4d : public Grid4dBase.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid4d<T> { base: Grid4dBase, data: Vec<T> }
 impl<T> Deref for Grid4d<T> { type Target = Grid4dBase; fn deref(&self) -> &Grid4dBase { &self.base } }
 impl<T> DerefMut for Grid4d<T> { fn deref_mut(&mut self) -> &mut Grid4dBase { &mut self.base } }
 
 impl<T: Clone + Default + Grid4dCellType> Grid4d<T> {
-    /// Upstream Grid4d(parent, show): zero-filled, type = typeList<T>().
     pub fn new(size: Vec4i) -> Self {
         let n = total_cells4(size);
         let mut g = Self { base: Grid4dBase::new(size), data: vec![T::default(); n] };
@@ -148,7 +133,6 @@ impl<T> Grid4d<T> {
 impl<T: Clone + Default> Grid4d<T> {
     pub fn clear(&mut self) { self.data.fill(T::default()); }
     pub fn set_const(&mut self, v: T) { self.data.fill(v); }
-    /// Upstream copyFrom ("different Grid4d resolutions ..." on mismatch).
     pub fn copy_from(&mut self, a: &Grid4d<T>, copy_type: bool) -> Result<(), Error> {
         if a.get_size() != self.get_size() {
             return Err(Error::new(format!("different Grid4d resolutions {} vs {}", a.get_size(), self.get_size())));
@@ -173,20 +157,17 @@ impl<T: Clone + AddAssign<T>> Grid4d<T> where T: Mul<Output = T> {
     pub fn add_scaled(&mut self, a: &Grid4d<T>, factor: T) { assert_eq!(a.len(), self.len()); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c += factor.clone() * o.clone(); } }
 }
 impl<T: Clone + SafeDivide> Grid4d<T> {
-    /// Upstream safeDivide (Grid4dSafeDiv).
     pub fn safe_divide(&mut self, a: &Grid4d<T>) {
         assert_eq!(a.len(), self.len());
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = (*c).safe_divide(*o); }
     }
 }
 impl<T: Clone + InterpCell> Grid4d<T> {
-    /// Upstream getInterpolated(pos) (interpol4d).
     pub fn get_interpolated(&self, pos: Vec4) -> T {
         interpol4d(self.data(), self.get_size(), self.get_stride_z(), self.get_stride_t(), pos)
     }
 }
 impl<T: Clone> Grid4d<T> {
-    /// Upstream setBound(value, boundaryWidth) (knSetBnd4d, all 4 faces).
     pub fn set_bound(&mut self, value: T, w: i32) {
         let (sx, sy, sz, st) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.get_size_t());
         for (i, j, k, t) in kernel::for_ijkt_bnd(sx, sy, sz, st, true, true, 0) {
@@ -195,7 +176,6 @@ impl<T: Clone> Grid4d<T> {
             }
         }
     }
-    /// Upstream setBoundNeumann(boundaryWidth) (knSetBnd4dNeumann, sequential t/k/j/i).
     pub fn set_bound_neumann(&mut self, w: i32) {
         let (sx, sy, sz, st) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.get_size_t());
         for (i, j, k, t) in kernel::for_ijkt_bnd(sx, sy, sz, st, true, true, 0) {
@@ -249,13 +229,11 @@ fn total_cells4(size: Vec4i) -> usize {
         .expect("grid4d size overflow")
 }
 
-/// Upstream PYTHON aliases.
 pub type Grid4Int = Grid4d<i32>;
 pub type Grid4Real = Grid4d<Real>;
 pub type Grid4Vec3 = Grid4d<Vec3>;
 pub type Grid4Vec4 = Grid4d<Vec4>;
 
-/// Upstream getGradient4d (index clamped to [1, size-2] per axis).
 pub fn get_gradient4d(data: &Grid4d<Real>, i0: i32, j0: i32, k0: i32, t0: i32) -> Vec4 {
     let cl = |v: i32, sz: i32| v.min(sz - 2).max(1);
     let (i, j, k, t) = (cl(i0, data.get_size_x()), cl(j0, data.get_size_y()), cl(k0, data.get_size_z()), cl(t0, data.get_size_t()));
@@ -266,15 +244,12 @@ pub fn get_gradient4d(data: &Grid4d<Real>, i0: i32, j0: i32, k0: i32, t0: i32) -
         data.get(i, j, k, t + 1) - data.get(i, j, k, t - 1))
 }
 
-/// Upstream getComponent4d (knGetComp4d).
 pub fn get_component4d(src: &Grid4d<Vec4>, dst: &mut Grid4d<Real>, c: usize) {
     for idx in 0..src.len() { dst.data_mut()[idx] = src.data()[idx][c]; }
 }
-/// Upstream setComponent4d (knSetComp4d).
 pub fn set_component4d(src: &Grid4d<Real>, dst: &mut Grid4d<Vec4>, c: usize) {
     for idx in 0..src.len() { dst.data_mut()[idx][c] = src.data()[idx]; }
 }
-/// Upstream grid4dMaxDiff.
 pub fn grid4d_max_diff(g1: &Grid4d<Real>, g2: &Grid4d<Real>) -> Real {
     let mut m = 0f64;
     for (i, j, k, t) in kernel::for_ijkt_bnd(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.get_size_t(), true, true, 0) {
@@ -282,7 +257,6 @@ pub fn grid4d_max_diff(g1: &Grid4d<Real>, g2: &Grid4d<Real>) -> Real {
     }
     m as Real
 }
-/// Upstream grid4dMaxDiffInt.
 pub fn grid4d_max_diff_int(g1: &Grid4d<i32>, g2: &Grid4d<i32>) -> Real {
     let mut m = 0f64;
     for (i, j, k, t) in kernel::for_ijkt_bnd(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.get_size_t(), true, true, 0) {
@@ -290,7 +264,6 @@ pub fn grid4d_max_diff_int(g1: &Grid4d<i32>, g2: &Grid4d<i32>) -> Real {
     }
     m as Real
 }
-/// Upstream grid4dMaxDiffVec3.
 pub fn grid4d_max_diff_vec3(g1: &Grid4d<Vec3>, g2: &Grid4d<Vec3>) -> Real {
     let mut m = 0f64;
     for (i, j, k, t) in kernel::for_ijkt_bnd(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.get_size_t(), true, true, 0) {
@@ -299,7 +272,6 @@ pub fn grid4d_max_diff_vec3(g1: &Grid4d<Vec3>, g2: &Grid4d<Vec3>) -> Real {
     }
     m as Real
 }
-/// Upstream grid4dMaxDiffVec4.
 pub fn grid4d_max_diff_vec4(g1: &Grid4d<Vec4>, g2: &Grid4d<Vec4>) -> Real {
     let mut m = 0f64;
     for (i, j, k, t) in kernel::for_ijkt_bnd(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.get_size_t(), true, true, 0) {
@@ -308,7 +280,6 @@ pub fn grid4d_max_diff_vec4(g1: &Grid4d<Vec4>, g2: &Grid4d<Vec4>) -> Real {
     }
     m as Real
 }
-/// Upstream setRegion4d / setRegion4dVec4 (knSetRegion4d, inclusive bounds).
 pub fn set_region4d<T: Clone>(dst: &mut Grid4d<T>, start: Vec4, end: Vec4, value: T) {
     for (i, j, k, t) in kernel::for_ijkt_bnd(dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.get_size_t(), true, true, 0) {
         let p = [i as Real, j as Real, k as Real, t as Real];
@@ -316,7 +287,6 @@ pub fn set_region4d<T: Clone>(dst: &mut Grid4d<T>, start: Vec4, end: Vec4, value
         if (0..4).all(|c| p[c] >= s[c] && p[c] <= e[c]) { dst.set(i, j, k, t, value.clone()); }
     }
 }
-/// Upstream getSliceFrom4d.
 pub fn get_slice_from4d(src: &Grid4d<Real>, srct: i32, dst: &mut Grid<Real>) {
     if !src.is_in_bounds(Vec4i::new(0, 0, 0, srct)) { return; }
     for k in 0..src.get_size_z() { for j in 0..src.get_size_y() { for i in 0..src.get_size_x() {
@@ -325,7 +295,6 @@ pub fn get_slice_from4d(src: &Grid4d<Real>, srct: i32, dst: &mut Grid<Real>) {
         dst.set(i, j, k, v);
     } } }
 }
-/// Upstream getSliceFrom4dVec (optional t-component grid).
 pub fn get_slice_from4d_vec(src: &Grid4d<Vec4>, srct: i32, dst: &mut Grid<Vec3>, dstt: Option<&mut Grid<Real>>) {
     if !src.is_in_bounds(Vec4i::new(0, 0, 0, srct)) { return; }
     let mut dstt = dstt;
@@ -336,7 +305,6 @@ pub fn get_slice_from4d_vec(src: &Grid4d<Vec4>, srct: i32, dst: &mut Grid<Vec3>,
         if let Some(tt) = dstt.as_deref_mut() { tt.set(i, j, k, v.t); }
     } } }
 }
-/// Upstream gridFactor4d (optional desired size per component).
 pub fn grid_factor4d(s1: Vec4, s2_in: Vec4, opt_size: Vec4, scale: Vec4, offset: Vec4) -> (Vec4, Vec4) {
     let mut s2 = s2_in;
     for c in 0..4 { if opt_size[c] > 0.0 { s2[c] = opt_size[c]; } }
@@ -352,11 +320,9 @@ fn interpolate_grid4d_impl<T: Clone + InterpCell>(target: &mut Grid4d<T>, source
         target.set(i, j, k, t, v);
     }
 }
-/// Upstream interpolateGrid4d (Real; defaults offset 0, scale 1, size -1).
 pub fn interpolate_grid4d(target: &mut Grid4d<Real>, source: &Grid4d<Real>, offset: Vec4, scale: Vec4, size: Vec4) {
     interpolate_grid4d_impl(target, source, offset, scale, size);
 }
-/// Upstream interpolateGrid4dVec (Vec4).
 pub fn interpolate_grid4d_vec(target: &mut Grid4d<Vec4>, source: &Grid4d<Vec4>, offset: Vec4, scale: Vec4, size: Vec4) {
     interpolate_grid4d_impl(target, source, offset, scale, size);
 }
@@ -370,7 +336,7 @@ mod tests {
         assert!((g.get_dx() - 0.25).abs() < 1e-6);
         assert!(g.is_3d() && g.is_4d());
         assert_eq!(g.index(1, 1, 1, 1), 41);
-        assert!(!g.is_in_bounds_bnd(Vec4i::new(1, 1, 1, 1), 1)); // z range 1..1 empty for size_z=2
+        assert!(!g.is_in_bounds_bnd(Vec4i::new(1, 1, 1, 1), 1));
         assert!(Grid4dBase::new(Vec4i::new(4, 4, 4, 4)).is_in_bounds_bnd(Vec4i::new(1, 1, 1, 1), 1));
         assert!(!g.is_in_bounds_bnd(Vec4i::new(1, 1, 1, 8), 1));
         assert!(g.check_index(3, 2, 1, 8).is_ok());
@@ -384,7 +350,7 @@ mod tests {
         assert_eq!(g.get_grid_type(), 1);
         g.set(1, 1, 1, 1, 7.0);
         assert_eq!(g[(1, 1, 1, 1)], 7.0);
-        assert_eq!(g[40], 7.0); // 1 + 3 + 9 + 27
+        assert_eq!(g[40], 7.0);
         g.set_const(2.0);
         let mut a = Grid4Real::new(Vec4i::new(3, 3, 3, 2)); a.set_const(1.0);
         g.add(&a); assert_eq!(g[0], 3.0);

@@ -1,6 +1,3 @@
-//! Port of upstream source/plugin/extforces.cpp.
-//! dt/dx are explicit parameters where upstream reads them from the
-//! FluidSolver parent. GPL upstream file (see header there).
 
 use crate::commonkernels::{curl_op, get_centered_kernel, grid_norm_kernel};
 use crate::general::Error;
@@ -9,7 +6,6 @@ use crate::kernel;
 use crate::particle::{BasicParticleSystem, ParticleIndexSystem};
 use crate::vectorbase::{cross, dot, normalize, not_zero, Real, Vec3, Vec3i};
 
-/// Upstream KnApplyForceField kernel (bnd=1).
 pub fn kn_apply_force_field(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid, include: Option<&RealGrid>, additive: bool, is_mac: bool) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -35,7 +31,6 @@ pub fn kn_apply_force_field(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid
     }
 }
 
-/// Upstream KnApplyForce kernel (bnd=1).
 pub fn kn_apply_force(flags: &FlagGrid, vel: &mut VecGrid, force: Vec3, exclude: Option<&RealGrid>, additive: bool) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -57,18 +52,15 @@ pub fn kn_apply_force(flags: &FlagGrid, vel: &mut VecGrid, force: Vec3, exclude:
     }
 }
 
-/// Upstream addGravity(flags, vel, gravity, exclude, scale, dt).
 pub fn add_gravity(flags: &FlagGrid, vel: &mut VecGrid, gravity: Vec3, exclude: Option<&RealGrid>, scale: bool, dt: Real) {
     let grid_scale = if scale { flags.get_dx() } else { 1.0 };
     let f = gravity * dt / grid_scale;
     kn_apply_force(flags, vel, f, exclude, true);
 }
-/// Upstream addGravityNoScale (deprecated equivalent, scale=false).
 pub fn add_gravity_no_scale(flags: &FlagGrid, vel: &mut VecGrid, gravity: Vec3, exclude: Option<&RealGrid>, dt: Real) {
     add_gravity(flags, vel, gravity, exclude, false, dt);
 }
 
-/// Upstream KnAddBuoyancy kernel (bnd=1).
 pub fn kn_add_buoyancy(flags: &FlagGrid, factor: &RealGrid, vel: &mut VecGrid, strength: Vec3) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -80,14 +72,12 @@ pub fn kn_add_buoyancy(flags: &FlagGrid, factor: &RealGrid, vel: &mut VecGrid, s
     }
 }
 
-/// Upstream addBuoyancy(flags, density, vel, gravity, coefficient, scale, dt).
 pub fn add_buoyancy(flags: &FlagGrid, density: &RealGrid, vel: &mut VecGrid, gravity: Vec3, coefficient: Real, scale: bool, dt: Real) {
     let grid_scale = if scale { flags.get_dx() } else { 1.0 };
     let f = -gravity * dt / grid_scale * coefficient;
     kn_add_buoyancy(flags, density, vel, f);
 }
 
-/// Upstream convertDescToVec helper.
 pub fn convert_desc_to_vec(desc: &str) -> Result<([bool; 3], [bool; 3]), Error> {
     let (mut lo, mut up) = ([false; 3], [false; 3]);
     for c in desc.chars() {
@@ -104,7 +94,6 @@ pub fn convert_desc_to_vec(desc: &str) -> Result<([bool; 3], [bool; 3]), Error> 
     Ok((lo, up))
 }
 
-/// Upstream setOpenBound(flags, bWidth, openBound, type).
 pub fn set_open_bound(flags: &mut FlagGrid, b_width: i32, open_bound: &str, ty: i32) -> Result<(), Error> {
     if open_bound.is_empty() { return Ok(()); }
     let (lo, up) = convert_desc_to_vec(open_bound)?;
@@ -134,13 +123,12 @@ pub fn set_open_bound(flags: &mut FlagGrid, b_width: i32, open_bound: &str, ty: 
     Ok(())
 }
 
-/// Upstream resetOutflow(flags, phi, parts, real, index, indexSys).
 pub fn reset_outflow(flags: &mut FlagGrid, phi: Option<&mut RealGrid>, parts: Option<&mut BasicParticleSystem>, real: Option<&mut RealGrid>, index: Option<&Grid<i32>>, index_sys: Option<&ParticleIndexSystem>) {
     let mut parts = parts;
     if let Some(p) = parts.as_deref_mut() {
         if index.is_none() || index_sys.is_none() {
             if phi.is_some() {
-                let _ = (); // upstream debMsg level 1 (enhanced access hint)
+                let _ = ();
                 crate::deb_msg!(1, "resetOpenBound for phi and particles, but missing index and indexSys for enhanced particle access!");
             }
             for idx in 0..p.size() {
@@ -174,7 +162,6 @@ pub fn reset_outflow(flags: &mut FlagGrid, phi: Option<&mut RealGrid>, parts: Op
     if let Some(p) = parts.as_deref_mut() { p.do_compress(); }
 }
 
-/// Upstream KnSetInflow kernel.
 pub fn kn_set_inflow(vel: &mut VecGrid, dim: usize, p0: i32, val: Vec3) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -185,7 +172,6 @@ pub fn kn_set_inflow(vel: &mut VecGrid, dim: usize, p0: i32, val: Vec3) {
     }
 }
 
-/// Upstream setInflowBcs(vel, dir, value).
 pub fn set_inflow_bcs(vel: &mut VecGrid, dir: &str, value: Vec3) -> Result<(), Error> {
     for c in dir.chars() {
         if ('x'..='z').contains(&c) {
@@ -200,7 +186,6 @@ pub fn set_inflow_bcs(vel: &mut VecGrid, dir: &str, value: Vec3) -> Result<(), E
     Ok(())
 }
 
-/// Upstream KnSetWallBcs kernel.
 pub fn kn_set_wall_bcs(flags: &FlagGrid, vel: &mut VecGrid, obvel: Option<&VecGrid>) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -237,7 +222,6 @@ pub fn kn_set_wall_bcs(flags: &FlagGrid, vel: &mut VecGrid, obvel: Option<&VecGr
     }
 }
 
-/// Upstream KnSetWallBcsFrac kernel (obvel unused upstream in body).
 pub fn kn_set_wall_bcs_frac(flags: &FlagGrid, vel: &VecGrid, vel_target: &mut VecGrid, obvel: Option<&VecGrid>, phi_obs: &RealGrid, _boundary_width: i32) {
     let _ = obvel;
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
@@ -290,7 +274,6 @@ pub fn kn_set_wall_bcs_frac(flags: &FlagGrid, vel: &VecGrid, vel_target: &mut Ve
     }
 }
 
-/// Upstream setWallBcs(flags, vel, obvel, fractions, phiObs, boundaryWidth).
 pub fn set_wall_bcs(flags: &FlagGrid, vel: &mut VecGrid, obvel: Option<&VecGrid>, fractions: Option<&VecGrid>, phi_obs: Option<&RealGrid>, boundary_width: i32) {
     if phi_obs.is_none() || fractions.is_none() {
         kn_set_wall_bcs(flags, vel, obvel);
@@ -301,7 +284,6 @@ pub fn set_wall_bcs(flags: &FlagGrid, vel: &mut VecGrid, obvel: Option<&VecGrid>
     }
 }
 
-/// Upstream KnAddForceIfLower kernel (bnd=1).
 pub fn kn_add_force_if_lower(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -326,12 +308,10 @@ pub fn kn_add_force_if_lower(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGri
     }
 }
 
-/// Upstream setInitialVelocity = KnAddForceIfLower.
 pub fn set_initial_velocity(flags: &FlagGrid, vel: &mut VecGrid, invel: &VecGrid) {
     kn_add_force_if_lower(flags, vel, invel);
 }
 
-/// Upstream KnConfForce kernel (bnd=1).
 pub fn kn_conf_force(force: &mut VecGrid, grid: &RealGrid, curl: &VecGrid, str_in: Real, str_grid: Option<&RealGrid>) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -343,7 +323,6 @@ pub fn kn_conf_force(force: &mut VecGrid, grid: &RealGrid, curl: &VecGrid, str_i
     }
 }
 
-/// Upstream vorticityConfinement(vel, flags, strength, strengthCell).
 pub fn vorticity_confinement(vel: &mut VecGrid, flags: &FlagGrid, strength: Real, strength_cell: Option<&RealGrid>) {
     let size = vel.get_size();
     let mut vel_center = VecGrid::new(size, vel.is_3d());
@@ -357,7 +336,6 @@ pub fn vorticity_confinement(vel: &mut VecGrid, flags: &FlagGrid, strength: Real
     kn_apply_force_field(flags, vel, &force, None, true, false);
 }
 
-/// Upstream addForceField / setForceField.
 pub fn add_force_field(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid, region: Option<&RealGrid>, is_mac: bool) {
     kn_apply_force_field(flags, vel, force, region, true, is_mac);
 }
@@ -365,7 +343,6 @@ pub fn set_force_field(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid, reg
     kn_apply_force_field(flags, vel, force, region, false, is_mac);
 }
 
-/// Upstream KnDissolveSmoke kernel.
 #[allow(clippy::too_many_arguments)]
 pub fn kn_dissolve_smoke(flags: &FlagGrid, density: &mut RealGrid, heat: Option<&mut RealGrid>, red: Option<&mut RealGrid>, green: Option<&mut RealGrid>, blue: Option<&mut RealGrid>, log_falloff: bool, dydx: Real, fac: Real) {
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
@@ -399,7 +376,6 @@ pub fn kn_dissolve_smoke(flags: &FlagGrid, density: &mut RealGrid, heat: Option<
     }
 }
 
-/// Upstream dissolveSmoke(flags, density, heat, red, green, blue, speed=5, logFalloff=true).
 #[allow(clippy::too_many_arguments)]
 pub fn dissolve_smoke(flags: &FlagGrid, density: &mut RealGrid, heat: Option<&mut RealGrid>, red: Option<&mut RealGrid>, green: Option<&mut RealGrid>, blue: Option<&mut RealGrid>, speed: i32, log_falloff: bool) {
     let dydx = 1.0 / speed.max(1) as Real;
@@ -436,7 +412,7 @@ mod tests {
         flags.init_domain(1, "xXyYzZ", "", "", "", None);
         set_open_bound(&mut flags, 1, "x", TYPE_OUTFLOW | TYPE_EMPTY).unwrap();
         assert_eq!(flags[(1, 4, 4)], TYPE_OUTFLOW | TYPE_EMPTY);
-        assert!(flags.is_obstacle(0, 0, 0)); // shared corner wall stays obstacle
+        assert!(flags.is_obstacle(0, 0, 0));
         assert!(convert_desc_to_vec("q").is_err());
         let mut phi = RealGrid::new(size, true);
         phi.set_const(3.0);
@@ -457,12 +433,10 @@ mod tests {
         assert_eq!(vel[(0, 4, 4)], Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(vel[(1, 4, 4)], Vec3::new(1.0, 2.0, 3.0));
         assert!(set_inflow_bcs(&mut vel, "w", Vec3::ZERO).is_err());
-        // wall BC with stick neighbor zeroes tangential components
         flags.set(3, 4, 4, TYPE_STICK | TYPE_OBSTACLE);
         vel.set(4, 4, 4, Vec3::new(1.0, 2.0, 3.0));
         kn_set_wall_bcs(&flags, &mut vel, None);
         assert_eq!(vel[(4, 4, 4)].y, 0.0);
-        // dissolve log falloff
         let mut dens = RealGrid::new(size, true);
         dens.set_const(1.0);
         let mut heat = RealGrid::new(size, true);

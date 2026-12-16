@@ -1,6 +1,3 @@
-//! Port of upstream source/plugin/initplugins.cpp.
-//! Noise evaluation takes (time, dx) explicitly; shape/mesh levelsets
-//! are sized from the target grid (upstream uses the solver grid).
 
 use crate::general::{clamp as scalar_clamp, Error};
 use crate::grid::{cell_type::*, FlagGrid, Grid, RealGrid, VecGrid};
@@ -13,7 +10,6 @@ use crate::shapes::{compute_levelset, Shape};
 use crate::simpleimage::{project_img, SimpleImage};
 use crate::vectorbase::{norm, normalize, Real, Vec3, Vec3i};
 
-/// Upstream KnApplyNoiseInfl kernel.
 pub fn kn_apply_noise_infl(flags: &FlagGrid, density: &mut RealGrid, noise: &WaveletNoiseField, sdf: &RealGrid, scale: Real, sigma: Real, time: Real, dx: Real) {
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -26,13 +22,11 @@ pub fn kn_apply_noise_infl(flags: &FlagGrid, density: &mut RealGrid, noise: &Wav
     }
 }
 
-/// Upstream densityInflow(shape, ...).
 pub fn density_inflow(shape: &dyn Shape, flags: &FlagGrid, density: &mut RealGrid, noise: &WaveletNoiseField, scale: Real, sigma: Real, time: Real, dx: Real) {
     let sdf = compute_levelset(shape, density.get_size(), density.is_3d());
     kn_apply_noise_infl(flags, density, noise, &sdf, scale, sigma, time, dx);
 }
 
-/// Upstream addNoise.
 pub fn add_noise(flags: &FlagGrid, density: &mut RealGrid, noise: &WaveletNoiseField, sdf: Option<&RealGrid>, scale: Real, time: Real, dx: Real) {
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -43,19 +37,16 @@ pub fn add_noise(flags: &FlagGrid, density: &mut RealGrid, noise: &WaveletNoiseF
     }
 }
 
-/// Upstream setNoisePdata (Real).
 pub fn set_noise_pdata(parts: &BasicParticleSystem, pd: &mut ParticleDataImpl<Real>, noise: &WaveletNoiseField, scale: Real, time: Real, dx: Real) {
     for i in 0..parts.size() as usize {
         pd.data[i] = noise.evaluate(parts.get_pos(i as i64), 0, time, dx) * scale;
     }
 }
-/// Upstream setNoisePdataVec3.
 pub fn set_noise_pdata_vec3(parts: &BasicParticleSystem, pd: &mut ParticleDataImpl<Vec3>, noise: &WaveletNoiseField, scale: Real, time: Real, dx: Real) {
     for i in 0..parts.size() as usize {
         pd.data[i] = noise.evaluate_vec(parts.get_pos(i as i64), 0, time, dx) * scale;
     }
 }
-/// Upstream setNoisePdataInt.
 pub fn set_noise_pdata_int(parts: &BasicParticleSystem, pd: &mut ParticleDataImpl<i32>, noise: &WaveletNoiseField, scale: Real, time: Real, dx: Real) {
     for i in 0..parts.size() as usize {
         pd.data[i] = (noise.evaluate(parts.get_pos(i as i64), 0, time, dx) * scale) as i32;
@@ -71,12 +62,10 @@ fn obstacle_heaviside(flags: &FlagGrid) -> RealGrid {
     levelset
 }
 
-/// Upstream obstacleLevelset(flags).
 pub fn obstacle_levelset(flags: &FlagGrid) -> RealGrid {
     obstacle_heaviside(flags)
 }
 
-/// Upstream obstacleGradient(flags).
 pub fn obstacle_gradient(flags: &FlagGrid) -> VecGrid {
     let mut levelset = obstacle_heaviside(flags);
     let mut gradient = VecGrid::new(flags.get_size(), flags.is_3d());
@@ -90,7 +79,6 @@ pub fn obstacle_gradient(flags: &FlagGrid) -> VecGrid {
     gradient
 }
 
-/// Upstream KnApplyEmission kernel.
 pub fn kn_apply_emission(flags: &FlagGrid, target: &mut RealGrid, source: &RealGrid, emission_texture: Option<&RealGrid>, is_absolute: bool, ty: i32) {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -108,19 +96,16 @@ pub fn kn_apply_emission(flags: &FlagGrid, target: &mut RealGrid, source: &RealG
         }
     }
 }
-/// Upstream applyEmission wrapper.
 pub fn apply_emission(flags: &FlagGrid, target: &mut RealGrid, source: &RealGrid, emission_texture: Option<&RealGrid>, is_absolute: bool, ty: i32) {
     kn_apply_emission(flags, target, source, emission_texture, is_absolute, ty);
 }
 
-/// Upstream densityInflowMeshNoise.
 pub fn density_inflow_mesh_noise(flags: &FlagGrid, density: &mut RealGrid, noise: &WaveletNoiseField, mesh: &Mesh, parent_size: Vec3i, scale: Real, sigma: Real, time: Real, dx: Real) {
     let mut sdf = levelset_new(density.get_size(), density.is_3d());
     mesh.compute_levelset(&mut sdf, 1.0, -1.0, parent_size);
     kn_apply_noise_infl(flags, density, noise, &sdf, scale, sigma, time, dx);
 }
 
-/// Upstream densityInflowMesh.
 pub fn density_inflow_mesh(flags: &FlagGrid, density: &mut RealGrid, mesh: &Mesh, parent_size: Vec3i, value: Real, cutoff: Real, sigma: Real) {
     let mut sdf = levelset_new(density.get_size(), density.is_3d());
     mesh.compute_levelset(&mut sdf, 2.0, cutoff, parent_size);
@@ -131,7 +116,6 @@ pub fn density_inflow_mesh(flags: &FlagGrid, density: &mut RealGrid, mesh: &Mesh
     }
 }
 
-/// Upstream resetInObstacle.
 #[allow(clippy::too_many_arguments)]
 pub fn reset_in_obstacle(flags: &FlagGrid, vel: &mut VecGrid, density: Option<&mut RealGrid>, heat: Option<&mut RealGrid>, fuel: Option<&mut RealGrid>, flame: Option<&mut RealGrid>, red: Option<&mut RealGrid>, green: Option<&mut RealGrid>, blue: Option<&mut RealGrid>, reset_value: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
@@ -153,7 +137,6 @@ pub fn reset_in_obstacle(flags: &FlagGrid, vel: &mut VecGrid, density: Option<&m
     }
 }
 
-/// Upstream checkSymmetry(a, err, symmetrize, axis, bound).
 pub fn check_symmetry(a: &mut RealGrid, err: Option<&mut RealGrid>, symmetrize: bool, axis: usize, bound: i32) {
     let c = axis;
     let s = a.get_size()[c];
@@ -174,7 +157,6 @@ pub fn check_symmetry(a: &mut RealGrid, err: Option<&mut RealGrid>, symmetrize: 
     }
 }
 
-/// Upstream checkSymmetryVec3(a, err, symmetrize, axis, bound, disable).
 pub fn check_symmetry_vec3(a: &mut VecGrid, err: Option<&mut RealGrid>, symmetrize: bool, axis: usize, bound: i32, disable: i32) {
     let mut err = err;
     if let Some(e) = err.as_deref_mut() { e.set_const(0.0); }
@@ -229,14 +211,12 @@ pub fn check_symmetry_vec3(a: &mut VecGrid, err: Option<&mut RealGrid>, symmetri
     }
 }
 
-/// Upstream projectPpmFull(val, name, shadeMode, scale).
 pub fn project_ppm_full(val: &RealGrid, name: &str, shade_mode: i32, scale: Real) -> Result<(), Error> {
     let mut img = SimpleImage::new();
     project_img(&mut img, val, shade_mode, scale);
     img.write_ppm(name)
 }
 
-/// Upstream addTestParts(parts, num).
 pub fn add_test_parts(parts: &mut BasicParticleSystem, num: i32) {
     for _ in 0..num {
         parts.add_buffered(Vec3::ZERO, 0);
@@ -245,7 +225,6 @@ pub fn add_test_parts(parts: &mut BasicParticleSystem, num: i32) {
     parts.insert_buffered_particles();
 }
 
-/// Upstream pdataMaxDiff (typed versions; trait-object dispatch deferred).
 pub fn pdata_max_diff_real(a: &ParticleDataImpl<Real>, b: &ParticleDataImpl<Real>) -> Result<Real, Error> {
     if a.data.len() != b.data.len() {
         return Err(Error::new("pdataMaxDiff problem - different pdata sizes!"));
@@ -270,7 +249,6 @@ pub fn pdata_max_diff_vec3(a: &ParticleDataImpl<Vec3>, b: &ParticleDataImpl<Vec3
     Ok(m as Real)
 }
 
-/// Upstream calcCenterOfMass(density).
 pub fn calc_center_of_mass(density: &RealGrid) -> Vec3 {
     let mut p = Vec3::ZERO;
     let mut w = 0.0f32;
@@ -296,7 +274,6 @@ fn calc_fraction(phi1_in: Real, phi2_in: Real, frac_threshold: Real) -> Real {
     frac.min(1.0)
 }
 
-/// Upstream KnUpdateFractions kernel (bnd=1; max-z test uses j upstream bug, kept).
 pub fn kn_update_fractions(flags: &FlagGrid, phi_obs: &RealGrid, fractions: &mut VecGrid, boundary_width: i32, frac_threshold: Real) {
     let (sx, sy, sz, is3) = (fractions.get_size_x(), fractions.get_size_y(), fractions.get_size_z(), fractions.is_3d());
     let w = boundary_width;
@@ -348,13 +325,11 @@ pub fn kn_update_fractions(flags: &FlagGrid, phi_obs: &RealGrid, fractions: &mut
     }
 }
 
-/// Upstream updateFractions.
 pub fn update_fractions(flags: &FlagGrid, phi_obs: &RealGrid, fractions: &mut VecGrid, boundary_width: i32, frac_threshold: Real) {
     fractions.set_const(Vec3::ZERO);
     kn_update_fractions(flags, phi_obs, fractions, boundary_width, frac_threshold);
 }
 
-/// Upstream KnUpdateFlagsObs kernel (bnd=boundaryWidth).
 pub fn kn_update_flags_obs(flags: &mut FlagGrid, fractions: Option<&VecGrid>, phi_obs: &RealGrid, phi_out: Option<&RealGrid>, phi_in: Option<&RealGrid>, boundary_width: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, boundary_width) {
@@ -373,12 +348,10 @@ pub fn kn_update_flags_obs(flags: &mut FlagGrid, fractions: Option<&VecGrid>, ph
     }
 }
 
-/// Upstream setObstacleFlags.
 pub fn set_obstacle_flags(flags: &mut FlagGrid, phi_obs: &RealGrid, fractions: Option<&VecGrid>, phi_out: Option<&RealGrid>, phi_in: Option<&RealGrid>, boundary_width: i32) {
     kn_update_flags_obs(flags, fractions, phi_obs, phi_out, phi_in, boundary_width);
 }
 
-/// Upstream initVortexVelocity(phiObs, vel, center, radius).
 pub fn init_vortex_velocity(phi_obs: &RealGrid, vel: &mut VecGrid, center: Vec3, radius: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -399,7 +372,6 @@ pub fn init_vortex_velocity(phi_obs: &RealGrid, vel: &mut VecGrid, center: Vec3,
     }
 }
 
-/// Upstream GaussianKernelCreator.
 #[derive(Debug, Clone)]
 pub struct GaussianKernelCreator {
     pub sigma: f32,
@@ -462,7 +434,6 @@ fn convolve_offset<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mu
     }
     result
 }
-/// Upstream knBlurGrid kernel.
 pub fn kn_blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T>>(origin: &Grid<T>, target: &mut Grid<T>, gk: &GaussianKernelCreator, cdir: i32) {
     let (sx, sy, sz, is3) = (origin.get_size_x(), origin.get_size_y(), origin.get_size_z(), origin.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -470,7 +441,6 @@ pub fn kn_blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::M
         target.set(i, j, k, v);
     }
 }
-/// Upstream blurGrid<T> (returns kernel dim).
 pub fn blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T> + crate::grid::GridCellType>(origin: &Grid<T>, target: &mut Grid<T>, sigma: f32) -> i32 {
     let gk = GaussianKernelCreator::with_sigma(sigma, 0);
     let mut tmp = Grid::new(origin.get_size(), origin.is_3d());
@@ -482,7 +452,6 @@ pub fn blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<
     }
     gk.dim
 }
-/// Upstream blurRealGrid.
 pub fn blur_real_grid(origin: &RealGrid, target: &mut RealGrid, sigma: f32) -> i32 {
     blur_grid(origin, target, sigma)
 }
@@ -493,7 +462,6 @@ fn kn_blur_mac(gk: &GaussianKernelCreator, origin: &VecGrid, target: &mut VecGri
         target.set(i, j, k, v);
     }
 }
-/// Upstream blurMacGrid.
 pub fn blur_mac_grid(origin: &VecGrid, target: &mut VecGrid, sigma: f32) -> i32 {
     let gk = GaussianKernelCreator::with_sigma(sigma, 0);
     let mut tmp = VecGrid::mac_new(origin.get_size(), origin.is_3d());

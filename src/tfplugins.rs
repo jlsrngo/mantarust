@@ -1,16 +1,9 @@
-//! Port of upstream source/plugin/tfplugins.cpp.
-//! Deviations: PyArrayContainer feature buffers become &mut [Real]
-//! slices with identical offset arithmetic; floodFillRegion recursion
-//! becomes iterative stack with identical flat-index neighbor
-//! semantics (including row wraparound), guarded at flat bounds
-//! (upstream reads out of bounds there).
 
 use crate::grid::{cell_type::*, FlagGrid, Grid, RealGrid, VecGrid};
 use crate::kernel;
 use crate::particle::{BasicParticleSystem, ParticleDataImpl};
 use crate::vectorbase::{Real, Vec3};
 
-/// Upstream knSimpleNumpyTest kernel (bnd=0).
 pub fn kn_simple_numpy_test(grid: &mut RealGrid, np: &[f32], scale: Real) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -18,12 +11,10 @@ pub fn kn_simple_numpy_test(grid: &mut RealGrid, np: &[f32], scale: Real) {
         grid.set(i, j, k, v);
     }
 }
-/// Upstream simpleNumpyTest.
 pub fn simple_numpy_test(grid: &mut RealGrid, np: &[f32], scale: Real) {
     kn_simple_numpy_test(grid, np, scale);
 }
 
-/// Upstream knExtractFeatureVel kernel (pts).
 pub fn kn_extract_feature_vel(particles: &BasicParticleSystem, fv: &mut [Real], n_row: i64, off_begin: i64, vel: &VecGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     let is3 = vel.is_3d();
     let k_lo = if is3 { -window } else { 0 };
@@ -49,12 +40,10 @@ pub fn kn_extract_feature_vel(particles: &BasicParticleSystem, fv: &mut [Real], 
         }
     }
 }
-/// Upstream extractFeatureVel.
 pub fn extract_feature_vel(fv: &mut [Real], n_row: i64, off_begin: i64, particles: &BasicParticleSystem, vel: &VecGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     kn_extract_feature_vel(particles, fv, n_row, off_begin, vel, scale, ptype, exclude, window);
 }
 
-/// Upstream knExtractFeaturePhi kernel (pts).
 pub fn kn_extract_feature_phi(particles: &BasicParticleSystem, fv: &mut [Real], n_row: i64, off_begin: i64, phi: &RealGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     let is3 = phi.is_3d();
     let k_lo = if is3 { -window } else { 0 };
@@ -77,12 +66,10 @@ pub fn kn_extract_feature_phi(particles: &BasicParticleSystem, fv: &mut [Real], 
         }
     }
 }
-/// Upstream extractFeaturePhi.
 pub fn extract_feature_phi(fv: &mut [Real], n_row: i64, off_begin: i64, particles: &BasicParticleSystem, phi: &RealGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     kn_extract_feature_phi(particles, fv, n_row, off_begin, phi, scale, ptype, exclude, window);
 }
 
-/// Upstream knExtractFeatureGeo kernel (pts).
 pub fn kn_extract_feature_geo(particles: &BasicParticleSystem, fv: &mut [Real], n_row: i64, off_begin: i64, geo: &FlagGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     let is3 = geo.is_3d();
     let k_lo = if is3 { -window } else { 0 };
@@ -105,12 +92,10 @@ pub fn kn_extract_feature_geo(particles: &BasicParticleSystem, fv: &mut [Real], 
         }
     }
 }
-/// Upstream extractFeatureGeo.
 pub fn extract_feature_geo(fv: &mut [Real], n_row: i64, off_begin: i64, particles: &BasicParticleSystem, geo: &FlagGrid, scale: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, window: i32) {
     kn_extract_feature_geo(particles, fv, n_row, off_begin, geo, scale, ptype, exclude, window);
 }
 
-/// Upstream floodFillRegion (iterative; flat-index neighbor semantics).
 pub fn flood_fill_region(r: &mut Grid<i32>, flags: &FlagGrid, idx: i64, c: i32, ty: i32) {
     let len = flags.len() as i64;
     let (stride_x, stride_y, stride_z) = (1i64, flags.base().get_stride_y(), flags.base().get_stride_z());
@@ -135,7 +120,6 @@ pub fn flood_fill_region(r: &mut Grid<i32>, flags: &FlagGrid, idx: i64, c: i32, 
     }
 }
 
-/// Upstream getRegions.
 pub fn get_regions(r: &mut Grid<i32>, flags: &FlagGrid, ctype: i32) -> i32 {
     r.clear();
     let mut n_regions = 0i32;
@@ -148,7 +132,6 @@ pub fn get_regions(r: &mut Grid<i32>, flags: &FlagGrid, ctype: i32) -> i32 {
     n_regions
 }
 
-/// Upstream getRegionalCounts.
 pub fn get_regional_counts(r: &mut Grid<i32>, flags: &FlagGrid, ctype: i32) {
     let n_regions = get_regions(r, flags, ctype);
     let mut cnt = vec![0i32; (n_regions + 1) as usize];
@@ -164,7 +147,6 @@ pub fn get_regional_counts(r: &mut Grid<i32>, flags: &FlagGrid, ctype: i32) {
     }
 }
 
-/// Upstream extendRegion.
 pub fn extend_region(flags: &mut FlagGrid, region: i32, exclude: i32, depth: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     let (big_i, big_j, big_k) = (sx - 1, sy - 1, sz - 1);
@@ -187,7 +169,6 @@ pub fn extend_region(flags: &mut FlagGrid, region: i32, exclude: i32, depth: i32
     }
 }
 
-/// Upstream knMarkSmallRegions kernel (idx).
 pub fn kn_mark_small_regions(flags: &mut FlagGrid, rcnt: &Grid<i32>, mark: i32, exclude: i32, th: i32) {
     for idx in 0..flags.len() {
         if flags.data()[idx] & exclude != 0 { continue; }
@@ -196,7 +177,6 @@ pub fn kn_mark_small_regions(flags: &mut FlagGrid, rcnt: &Grid<i32>, mark: i32, 
         }
     }
 }
-/// Upstream markSmallRegions.
 pub fn mark_small_regions(flags: &mut FlagGrid, rcnt: &Grid<i32>, mark: i32, exclude: i32, th: i32) {
     kn_mark_small_regions(flags, rcnt, mark, exclude, th);
 }
@@ -233,7 +213,6 @@ mod tests {
             assert_eq!(fv[s * 3 + 2], 6.0);
             assert_eq!(fv[81 + s * 3 + 2], 6.0);
         }
-        // phi features: phi(i)=i+0.5 (center values), offsets sample centers 3,4,5 in x
         let mut phi = RealGrid::new(size, true);
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             phi.set(i, j, k, i as Real + 0.5);
@@ -243,7 +222,6 @@ mod tests {
         assert_eq!(fv2[0], 3.5);
         assert_eq!(fv2[13], 4.5);
         assert_eq!(fv2[26], 5.5);
-        // geo features + exclusion
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
         let mut fv3 = vec![-1.0f32; 54];
@@ -260,7 +238,6 @@ mod tests {
         let size = Vec3i::new(9, 9, 1);
         let mut flags = FlagGrid::flag_new(size, false);
         flags.set_const(TYPE_OBSTACLE);
-        // region A: 2x2 block of fluid at (1..2, 1..2); region B: single cell (6,6)
         flags.set(1, 1, 0, TYPE_FLUID);
         flags.set(2, 1, 0, TYPE_FLUID);
         flags.set(1, 2, 0, TYPE_FLUID);
@@ -278,7 +255,6 @@ mod tests {
         assert_eq!(r2[(1, 1, 0)], 4);
         assert_eq!(r2[(6, 6, 0)], 1);
         assert_eq!(r2[(0, 0, 0)], 0);
-        // extend region (bit pattern TYPE_FLUID=1) by depth 1 into EMPTY ring cells
         let mut flags2 = FlagGrid::flag_new(size, false);
         flags2.set_const(TYPE_EMPTY);
         flags2.set(1, 1, 0, TYPE_FLUID);
@@ -289,13 +265,11 @@ mod tests {
         extend_region(&mut flags2, TYPE_FLUID, TYPE_OBSTACLE, 1);
         assert_eq!(flags2[(3, 1, 0)], TYPE_FLUID);
         assert_eq!(flags2[(1, 3, 0)], TYPE_FLUID);
-        assert_eq!(flags2[(3, 3, 0)], TYPE_EMPTY); // diagonal: not 4-connected
+        assert_eq!(flags2[(3, 3, 0)], TYPE_EMPTY);
         assert_eq!(flags2[(5, 6, 0)], TYPE_FLUID);
         assert_eq!(flags2[(4, 4, 0)], TYPE_EMPTY);
-        // mark small regions: region B count 1 <= 1 -> marked; A count 4 stays
         let mut flags3 = flags.clone();
         mark_small_regions(&mut flags3, &r2, TYPE_EMPTY, TYPE_FLUID, 1);
-        // cells not excluded (not fluid): rcnt 0 <=1 -> marked EMPTY; fluid cells excluded stay
         assert_eq!(flags3[(6, 6, 0)], TYPE_FLUID);
         assert_eq!(flags3[(0, 0, 0)], TYPE_EMPTY);
     }

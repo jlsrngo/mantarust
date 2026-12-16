@@ -1,7 +1,3 @@
-//! Port of upstream source/commonkernels.h (common grid kernels).
-//! Sequential Rust loops replace the KERNEL macros (bnd=1 kernels run on
-//! the interior only, exactly as upstream). mex converters keep the
-//! upstream 3-plane layout [x plane | y plane | z plane] over f64 slices.
 
 use crate::grid::{FlagGrid, RealGrid, VecGrid};
 use crate::kernel;
@@ -11,7 +7,6 @@ macro_rules! dims {
     ($g:expr) => { ($g.get_size_x(), $g.get_size_y(), $g.get_size_z(), $g.is_3d()) };
 }
 
-/// Upstream InvertCheckFluid.
 pub fn invert_check_fluid(flags: &FlagGrid, grid: &mut RealGrid) {
     for idx in 0..grid.len() {
         if flags.is_fluid_idx(idx as crate::general::IndexInt) && grid[idx] > 0.0 {
@@ -20,12 +15,10 @@ pub fn invert_check_fluid(flags: &FlagGrid, grid: &mut RealGrid) {
     }
 }
 
-/// Upstream GridSumSqr (f64 accumulation of squared values).
 pub fn grid_sum_sqr(grid: &RealGrid) -> f64 {
     grid.data().iter().map(|v| (*v as f64) * (*v as f64)).sum()
 }
 
-/// Upstream CurlOp (bnd=1).
 pub fn curl_op(grid: &VecGrid, dst: &mut VecGrid) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -38,7 +31,6 @@ pub fn curl_op(grid: &VecGrid, dst: &mut VecGrid) {
     }
 }
 
-/// Upstream DivergenceOpMAC (bnd=1).
 pub fn divergence_op_mac(div: &mut RealGrid, grid: &VecGrid) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -49,7 +41,6 @@ pub fn divergence_op_mac(div: &mut RealGrid, grid: &VecGrid) {
     }
 }
 
-/// Upstream GradientOpMAC (bnd=1).
 pub fn gradient_op_mac(gradient: &mut VecGrid, grid: &RealGrid) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -60,7 +51,6 @@ pub fn gradient_op_mac(gradient: &mut VecGrid, grid: &RealGrid) {
     }
 }
 
-/// Upstream GradientOp (centered, bnd=1).
 pub fn gradient_op(gradient: &mut VecGrid, grid: &RealGrid) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -70,7 +60,6 @@ pub fn gradient_op(gradient: &mut VecGrid, grid: &RealGrid) {
     }
 }
 
-/// Upstream LaplaceOp (bnd=1).
 pub fn laplace_op(laplace: &mut RealGrid, grid: &RealGrid) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -81,7 +70,6 @@ pub fn laplace_op(laplace: &mut RealGrid, grid: &RealGrid) {
     }
 }
 
-/// Upstream CurvatureOp (bnd=1).
 pub fn curvature_op(curv: &mut RealGrid, grid: &RealGrid, h: Real) {
     let (sx, sy, sz, is3) = dims!(grid);
     let over_h = 1.0 / h;
@@ -111,7 +99,6 @@ pub fn curvature_op(curv: &mut RealGrid, grid: &RealGrid, h: Real) {
 fn comp_of(v: Vec3, dim: i32) -> Real { match dim { 0 => v.x, 1 => v.y, 2 => v.z, _ => panic!("component {} out of range", dim) } }
 fn set_comp(v: &mut Vec3, dim: i32, x: Real) { match dim { 0 => v.x = x, 1 => v.y = x, 2 => v.z = x, _ => panic!("component {} out of range", dim) } }
 
-/// Upstream GetShiftedComponent (bnd=1; MAC-position averaging).
 pub fn get_shifted_component(grid: &VecGrid, comp: &mut RealGrid, dim: i32) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -122,19 +109,15 @@ pub fn get_shifted_component(grid: &VecGrid, comp: &mut RealGrid, dim: i32) {
     }
 }
 
-/// Upstream GetComponent (flat).
 pub fn get_component(grid: &VecGrid, comp: &mut RealGrid, dim: i32) {
     for idx in 0..grid.len() { comp.data_mut()[idx] = comp_of(grid.data()[idx], dim); }
 }
-/// Upstream SetComponent (flat).
 pub fn set_component(grid: &mut VecGrid, comp: &RealGrid, dim: i32) {
     for idx in 0..grid.len() { let v = comp.data()[idx]; set_comp(&mut grid.data_mut()[idx], dim, v); }
 }
-/// Upstream GridNorm (norm() clamped-length semantics).
 pub fn grid_norm_kernel(n: &mut RealGrid, grid: &VecGrid) {
     for idx in 0..grid.len() { n.data_mut()[idx] = norm(grid.data()[idx]); }
 }
-/// Upstream GetCentered kernel (bnd=1).
 pub fn get_centered_kernel(center: &mut VecGrid, vel: &VecGrid) {
     let (sx, sy, sz, is3) = dims!(vel);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -144,7 +127,6 @@ pub fn get_centered_kernel(center: &mut VecGrid, vel: &VecGrid) {
         center.set(i, j, k, v);
     }
 }
-/// Upstream GetMAC kernel (bnd=1).
 pub fn get_mac_kernel(vel: &mut VecGrid, center: &VecGrid) {
     let (sx, sy, sz, is3) = dims!(center);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -154,7 +136,6 @@ pub fn get_mac_kernel(vel: &mut VecGrid, center: &VecGrid) {
         vel.set(i, j, k, v);
     }
 }
-/// Upstream FillInBoundary (g parameter unused upstream; sequential kernel order).
 pub fn fill_in_boundary(grid: &mut VecGrid, _g: i32) {
     let (sx, sy, sz, is3) = dims!(grid);
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -167,7 +148,6 @@ pub fn fill_in_boundary(grid: &mut VecGrid, _g: i32) {
     }
 }
 
-// --- mex converters (upstream kn_conv_*; 3-plane f64 layout) ---
 fn conv_in_to_vec3(lin: &[f64], out: &mut VecGrid) {
     let n = out.len();
     assert!(lin.len() >= 3 * n, "mex input too small");

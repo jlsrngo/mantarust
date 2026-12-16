@@ -1,12 +1,7 @@
-//! Port of upstream source/util/matrixbase.h (GPL upstream file; kept
-//! under this repo's Apache-2.0 umbrella with upstream attribution —
-//! see file header note in the C++ original, Copyright 2015 Kiwon Um).
-//! Matrix*Vector for Real matrices is mul_vec() (upstream operator*).
 
 use crate::vectorbase::{Real, Vec3};
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Sub, SubAssign};
 
-/// Upstream template<typename T> class Matrix3x3 (default = identity for Real).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Matrix3x3<T> {
     pub v00: T, pub v01: T, pub v02: T,
@@ -38,15 +33,12 @@ impl<T: Copy> Matrix3x3<T> {
     }
 }
 impl Matrix3x3<Real> {
-    /// Upstream from_diagonal(Vec3) constructor.
     pub fn from_diagonal(diag: Vec3) -> Self {
         Self::new(diag.x, 0.0, 0.0, 0.0, diag.y, 0.0, 0.0, 0.0, diag.z)
     }
-    /// Upstream from_columns(c0, c1, c2) constructor.
     pub fn from_columns(c0: Vec3, c1: Vec3, c2: Vec3) -> Self {
         Self::new(c0.x, c1.x, c2.x, c0.y, c1.y, c2.y, c0.z, c1.z, c2.z)
     }
-    /// Upstream default constructor: identity.
     pub fn identity() -> Self { Self::new(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) }
     pub fn trace(&self) -> Real { self.v00 + self.v11 + self.v22 }
     pub fn sum_sqr(&self) -> Real {
@@ -75,19 +67,16 @@ impl Matrix3x3<Real> {
         *inv = self.inverse();
         true
     }
-    /// Upstream normOne (max absolute column sum).
     pub fn norm_one(&self) -> Real {
         (self.v00.abs() + self.v10.abs() + self.v20.abs())
             .max(self.v01.abs() + self.v11.abs() + self.v21.abs())
             .max(self.v02.abs() + self.v12.abs() + self.v22.abs())
     }
-    /// Upstream normInf (max absolute row sum).
     pub fn norm_inf(&self) -> Real {
         (self.v00.abs() + self.v01.abs() + self.v02.abs())
             .max(self.v10.abs() + self.v11.abs() + self.v12.abs())
             .max(self.v20.abs() + self.v21.abs() + self.v22.abs())
     }
-    /// Upstream eigenvalues() (Cardano form; h==0 branch keeps upstream sign overwrite).
     pub fn eigenvalues(&self) -> Vec3 {
         let (v00, v01, v02, v10, v11, v12, v20, v21, v22) = (self.v00, self.v01, self.v02, self.v10, self.v11, self.v12, self.v20, self.v21, self.v22);
         let b = -v00 - v11 - v22;
@@ -111,7 +100,7 @@ impl Matrix3x3<Real> {
             let mut dd = d;
             let mut sign = 1.0f32;
             if dd < 0.0 { dd = -dd; sign = -1.0; }
-            sign = 1.0; // upstream overwrites sign unconditionally (kept)
+            sign = 1.0;
             eigen.x = -1.0 * sign * dd.powf(1.0 / 3.0);
         } else {
             let i = (g * g / 4.0 - h).sqrt();
@@ -127,19 +116,16 @@ impl Matrix3x3<Real> {
         }
         eigen
     }
-    /// Upstream operator*(Vector3D).
     pub fn mul_vec(&self, v: Vec3) -> Vec3 {
         Vec3::new(self.v00 * v.x + self.v01 * v.y + self.v02 * v.z,
                   self.v10 * v.x + self.v11 * v.y + self.v12 * v.z,
                   self.v20 * v.x + self.v21 * v.y + self.v22 * v.z)
     }
-    /// Upstream transposedMul(Vector3D): M^T * v.
     pub fn transposed_mul_vec(&self, v: Vec3) -> Vec3 {
         Vec3::new(self.v00 * v.x + self.v10 * v.y + self.v20 * v.z,
                   self.v01 * v.x + self.v11 * v.y + self.v21 * v.z,
                   self.v02 * v.x + self.v12 * v.y + self.v22 * v.z)
     }
-    /// Upstream transposedMul(Matrix): M^T * m.
     pub fn transposed_mul_mat(&self, m: &Matrix3x3<Real>) -> Self {
         Self::new(
             self.v00 * m.v00 + self.v10 * m.v10 + self.v20 * m.v20,
@@ -152,7 +138,6 @@ impl Matrix3x3<Real> {
             self.v02 * m.v01 + self.v12 * m.v11 + self.v22 * m.v21,
             self.v02 * m.v02 + self.v12 * m.v12 + self.v22 * m.v22)
     }
-    /// Upstream mulTranspose(m): M * m^T.
     pub fn mul_transpose(&self, m: &Matrix3x3<Real>) -> Self {
         Self::new(
             self.v00 * m.v00 + self.v01 * m.v01 + self.v02 * m.v02,
@@ -225,15 +210,12 @@ impl<T: Copy + Mul<Output = T> + MulAssign> Mul<T> for Matrix3x3<T> {
     fn mul(self, s: T) -> Self { let mut r = self; r *= s; r }
 }
 
-/// Upstream crossProductMatrix(v).
 pub fn cross_product_matrix(v: Vec3) -> Matrix3x3<Real> {
     Matrix3x3::new(0.0, -v.z, v.y, v.z, 0.0, -v.x, -v.y, v.x, 0.0)
 }
-/// Upstream outerProduct(a, b).
 pub fn outer_product(a: Vec3, b: Vec3) -> Matrix3x3<Real> {
     Matrix3x3::new(a.x * b.x, a.x * b.y, a.x * b.z, a.y * b.x, a.y * b.y, a.y * b.z, a.z * b.x, a.z * b.y, a.z * b.z)
 }
-/// Upstream typedef Matrix3x3<Real> Matrix3x3f.
 pub type Matrix3x3f = Matrix3x3<Real>;
 
 #[cfg(test)]

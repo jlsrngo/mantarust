@@ -1,27 +1,15 @@
-//! Port of upstream source/general.h + general.cpp.
-//!
-//! Mapping notes (C++ -> Rust):
-//! - throwError/errMsg (throw) -> Error value; assert_msg! panics with the
-//!   same message text (upstream file:line suffix kept via file!/line!).
-//! - gDebugLevel (mutable global) -> AtomicI32 + debug_level()/set_debug_level().
-//! - Template overloads nmod/safeDivide -> NMod/SafeDivide traits (scalars).
-//! - MuTime::get() used gettimeofday/QueryPerformanceCounter (ms wall clock);
-//!   here SystemTime UNIX_EPOCH millis, same millisecond unit.
 
 use std::fmt;
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, Sub, SubAssign};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Upstream typedef long long IndexInt (for indexing large grids).
 pub type IndexInt = i64;
 
-/// Upstream class Error : public std::exception.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(pub String);
 impl Error {
     pub fn new(msg: impl Into<String>) -> Self { Self(msg.into()) }
-    /// Upstream throwError suffix: message + newline + "Error raised in FILE:LINE".
     pub fn at(msg: impl Into<String>, file: &str, line: u32) -> Self {
         Self(format!("{}\nError raised in {}:{}", msg.into(), file, line))
     }
@@ -30,67 +18,50 @@ impl fmt::Display for Error { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::
 impl std::error::Error for Error {}
 
 static G_DEBUG_LEVEL: AtomicI32 = AtomicI32::new(1);
-/// Upstream extern int gDebugLevel (= 1).
 pub fn debug_level() -> i32 { G_DEBUG_LEVEL.load(Ordering::SeqCst) }
 pub fn set_debug_level(level: i32) { G_DEBUG_LEVEL.store(level, Ordering::SeqCst); }
-/// Upstream _chklevel(level=0): gDebugLevel >= level.
 pub fn chk_level(level: i32) -> bool { debug_level() >= level }
 
-/// Upstream debMsg macro: print only if _chklevel(level).
 #[macro_export]
 macro_rules! deb_msg {
     ($level:expr, $($arg:tt)*) => { if $crate::general::chk_level($level) { println!($($arg)*); } };
 }
-/// Upstream assertMsg(cond,msg) / errMsg(msg) throwing form, as panic.
 #[macro_export]
 macro_rules! assert_msg {
     ($cond:expr, $($arg:tt)*) => { if !($cond) { panic!("{}\nError raised in {}:{}", format!($($arg)*), file!(), line!()) } };
 }
 
-/// Upstream dummy updateQtGui (non-GUI build): no-op.
 pub fn update_qt_gui(_full: bool, _frame: i32, _time: f32, _cur_plugin: &str) {}
 
-/// Upstream square(a) = a*a.
 pub fn square<T: Copy + Mul<Output = T>>(a: T) -> T { a * a }
-/// Upstream cubed(a) = a*a*a.
 pub fn cubed<T: Copy + Mul<Output = T>>(a: T) -> T { a * a * a }
-/// Upstream clamp(val, vmin, vmax).
 pub fn clamp<T: Copy + PartialOrd>(val: T, vmin: T, vmax: T) -> T { if val < vmin { vmin } else if val > vmax { vmax } else { val } }
 
-/// Upstream nmod: negative-safe modulo ((a%b)+b) if remainder < 0.
 pub trait NMod: Copy { fn nmod(self, b: Self) -> Self; }
 impl NMod for i32 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0 { c + b } else { c } } }
 impl NMod for f32 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0.0 { c + b } else { c } } }
 impl NMod for f64 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0.0 { c + b } else { c } } }
 
-/// Upstream safeDivide: b ? a/b : a.
 pub trait SafeDivide: Copy { fn safe_divide(self, b: Self) -> Self; }
 impl SafeDivide for i32 { fn safe_divide(self, b: Self) -> Self { if b != 0 { self / b } else { self } } }
 impl SafeDivide for f32 { fn safe_divide(self, b: Self) -> Self { if b != 0.0 { self / b } else { self } } }
 impl SafeDivide for f64 { fn safe_divide(self, b: Self) -> Self { if b != 0.0 { self / b } else { self } } }
 
-/// Upstream c_isnan(float).
 pub fn c_isnan(c: f32) -> bool { c.is_nan() }
-/// f64 counterpart.
 pub fn c_isnan_f64(c: f64) -> bool { c.is_nan() }
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Upstream struct MuTime (time in milliseconds, unsigned long).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MuTime { pub time: u64 }
 impl Default for MuTime { fn default() -> Self { Self::new() } }
 impl MuTime {
-    /// Upstream default constructor: calls get() (now).
     pub fn new() -> Self { let mut t = Self { time: 0 }; t.get(); t }
-    /// Cleared (zero) MuTime, as after clear().
     pub fn cleared() -> Self { Self { time: 0 } }
     pub fn clear(&mut self) { self.time = 0; }
-    /// Upstream get(): set to current time in ms.
     pub fn get(&mut self) { self.time = now_ms(); }
-    /// Upstream update(): refresh to now, return elapsed since previous value.
     pub fn update(&mut self) -> Self { let old = *self; self.get(); *self - old }
 }
 impl Sub for MuTime { type Output = Self; fn sub(self, o: Self) -> Self { Self { time: self.time.wrapping_sub(o.time) } } }
@@ -110,8 +81,6 @@ impl fmt::Display for MuTime {
     }
 }
 
-/// Upstream buildInfoString(): "mantaflow <ver> <os> <32/64bit> fp1 ... <git> from <date>".
-/// Rust port substitutes crate version + upstream reference commit; precision is fp1 (Real=f32).
 pub fn build_info_string() -> String {
     let bits = if usize::BITS == 64 { "64bit" } else { "32bit" };
     format!("mantaflow {} {} {} fp1 4944451", env!("CARGO_PKG_VERSION"), std::env::consts::OS, bits)

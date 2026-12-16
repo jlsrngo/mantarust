@@ -1,13 +1,8 @@
-//! Port of upstream source/vortexsheet.h + vortexsheet.cpp
-//! (experimental upstream, as its header warns).
-//! VortexSheetMesh owns its channel vectors (upstream registers pointers
-//! into the base Mesh channel lists); add_node/add_tri keep them sized.
 
 use crate::mesh::{Mesh, Node, Triangle};
 use crate::solvana::solve_overconstraint34;
 use crate::vectorbase::{norm_square, Real, Vec3};
 
-/// Upstream struct VortexSheetInfo.
 #[derive(Debug, Clone, Copy)]
 pub struct VortexSheetInfo {
     pub vorticity: Vec3,
@@ -22,7 +17,6 @@ impl Default for VortexSheetInfo {
     }
 }
 
-/// Upstream struct TurbulenceInfo.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TurbulenceInfo {
     pub k: Real,
@@ -38,10 +32,8 @@ impl crate::mesh::NodeChanVal for TurbulenceInfo {
     fn merge_val(a: &Self, b: &Self) -> Self { TurbulenceInfo::lerp(a, b, 0.5) }
 }
 
-/// Upstream MeshType::TypeVortexSheet value.
 pub const TYPE_VORTEX_SHEET: i32 = 1;
 
-/// Upstream class VortexSheetMesh (typed mesh with sheet/tex/turb channels).
 #[derive(Default)]
 pub struct VortexSheetMesh {
     pub mesh: Mesh,
@@ -87,7 +79,6 @@ impl VortexSheetMesh {
         self.tex2.clear();
         self.turb.clear();
     }
-    /// Upstream clone().
     pub fn clone_vortex_sheet(&self) -> VortexSheetMesh {
         VortexSheetMesh {
             mesh: self.mesh.clone_mesh(),
@@ -98,7 +89,6 @@ impl VortexSheetMesh {
             tex_offset: self.tex_offset,
         }
     }
-    /// Upstream calcVorticity().
     pub fn calc_vorticity(&mut self) {
         self.sync_channels();
         for tri in 0..self.mesh.num_tris() {
@@ -114,7 +104,6 @@ impl VortexSheetMesh {
             }
         }
     }
-    /// Upstream calcCirculation().
     pub fn calc_circulation(&mut self) {
         self.sync_channels();
         for tri in 0..self.mesh.num_tris() {
@@ -143,7 +132,6 @@ impl VortexSheetMesh {
             self.tex2[i] = self.mesh.nodes[i].pos + self.tex_offset;
         }
     }
-    /// Upstream reinitTexCoords().
     pub fn reinit_tex_coords(&mut self) {
         self.reset_tex1();
         self.reset_tex2();
@@ -161,7 +149,7 @@ mod tests {
         }
         s.add_tri(Triangle::new(0, 1, 2));
         s.add_tri(Triangle::new(0, 2, 3));
-        s.add_tri(Triangle::new(1, 1, 2)); // degenerate (zero area)
+        s.add_tri(Triangle::new(1, 1, 2));
         s
     }
     #[test] fn vorticity_roundtrip() {

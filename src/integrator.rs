@@ -1,22 +1,16 @@
-//! Port of upstream source/util/integrator.h.
-//! The VelKernel template object becomes a closure recomputing the
-//! velocity field U(x) on demand (FnMut(&mut [S]) -> Vec<Vec3>).
 
 use crate::general::Error;
 use crate::vectorbase::Vec3;
 
-/// Upstream IntegrationMode.
 pub const INT_EULER: i32 = 0;
 pub const INT_RK2: i32 = 1;
 pub const INT_RK4: i32 = 2;
 
-/// Particles/points with a position (upstream kernel arg0 element type).
 pub trait ParticleLike {
     fn pos(&self) -> Vec3;
     fn set_pos(&mut self, p: Vec3);
 }
 
-/// Upstream integratePointSet(kernel, mode).
 pub fn integrate_point_set<S: ParticleLike>(x: &mut [S], mut vel: impl FnMut(&mut [S]) -> Vec<Vec3>, mode: i32) -> Result<(), Error> {
     let n = x.len();
     if mode == INT_EULER {

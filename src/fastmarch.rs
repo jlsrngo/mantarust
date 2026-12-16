@@ -1,11 +1,3 @@
-//! Port of upstream source/fastmarch.h + fastmarch.cpp.
-//! Template TDIR (-1 In / +1 Out) -> runtime tdir; heap entry classes ->
-//! one entry type with Ord mirroring both operator< definitions.
-//! FmValueTransport* classes -> transp_touch_* free functions (borrowed
-//! grids instead of stored pointers). LevelsetGrid binding arrives at
-//! roadmap step 10; here the marching field is a plain RealGrid.
-//! Flat neighbor semantics of extrapolateIntoBnd (later axis assignments
-//! overwrite earlier ones, then divide by count) are kept faithful.
 
 use crate::general::Error;
 use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
@@ -15,16 +7,11 @@ use crate::vectorbase::{dot, normalize, Real, Vec3, Vec3i};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-/// Upstream InvalidTime().
 pub const INVALID_TIME: Real = -1000.0;
-/// Upstream InvtOffset().
 pub const INVT_OFFSET: Real = 500.0;
-/// Upstream FlagInited.
 pub const FLAG_INITED: i32 = 1;
-/// Upstream FlagIsOnHeap.
 pub const FLAG_IS_ON_HEAP: i32 = 2;
 
-/// Upstream fmInterpolateNeighbors (weights order +x,-x,+y,-y,+z,-z).
 pub fn fm_interpolate_neighbors<T: InterpCell>(grid: &Grid<T>, x: i32, y: i32, z: i32, weights: &[Real; 6]) -> T {
     let mut val = T::default();
     if weights[0] > 0.0 { val = val.add_cell(grid.get(x + 1, y, z).mul_real(weights[0])); }
@@ -38,14 +25,12 @@ pub fn fm_interpolate_neighbors<T: InterpCell>(grid: &Grid<T>, x: i32, y: i32, z
     val
 }
 
-/// Upstream FmValueTransportScalar::transpTouch.
 pub fn transp_touch_scalar(val: &mut RealGrid, flags: &FlagGrid, x: i32, y: i32, z: i32, weights: &[Real; 6]) {
     if !flags.is_empty_cell(x, y, z) { return; }
     let v = fm_interpolate_neighbors(val, x, y, z, weights);
     val.set(x, y, z, v);
 }
 
-/// Upstream FmValueTransportVec3::transpTouch.
 pub fn transp_touch_vec3(val: &mut VecGrid, flags: &FlagGrid, x: i32, y: i32, z: i32, weights: &[Real; 6]) {
     if !flags.is_empty_cell(x, y, z) { return; }
     let v = fm_interpolate_neighbors(val, x, y, z, weights);
@@ -54,18 +39,15 @@ pub fn transp_touch_vec3(val: &mut VecGrid, flags: &FlagGrid, x: i32, y: i32, z:
     if val.is_3d() && flags.is_empty_cell(x, y, z - 1) { val.get_mut(x, y, z).z = v.z; }
 }
 
-/// Heap entry (upstream FmHeapEntryIn/Out; direction set by FastMarch tdir).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FmHeapEntry { pub p: Vec3i, pub time: Real, pub out_dir: bool }
 impl FmHeapEntry {
-    /// Upstream COMP::compare.
     pub fn compare(x: Real, y: Real, out_dir: bool) -> bool { if out_dir { x > y } else { x < y } }
 }
 impl Eq for FmHeapEntry {}
 impl PartialOrd for FmHeapEntry { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
 impl Ord for FmHeapEntry {
     fn cmp(&self, o: &Self) -> Ordering {
-        // Ties (both classes): larger z/y/x is "less" upstream.
         let tc = if self.out_dir { o.time.partial_cmp(&self.time).unwrap_or(Ordering::Equal) } else { self.time.partial_cmp(&o.time).unwrap_or(Ordering::Equal) };
         if tc != Ordering::Equal { return tc; }
         if self.p.z != o.p.z { return o.p.z.cmp(&self.p.z); }
@@ -74,7 +56,6 @@ impl Ord for FmHeapEntry {
     }
 }
 
-/// Upstream template<class T,int TDIR> class FastMarch (owned refs via lifetimes).
 pub struct FastMarch<'a> {
     levelset: &'a mut RealGrid,
     flags: &'a FlagGrid,
@@ -86,7 +67,6 @@ pub struct FastMarch<'a> {
     weights: [Real; 6],
 }
 impl<'a> FastMarch<'a> {
-    /// Upstream constructor; mMaxTime = maxTime * TDIR.
     pub fn new(flags: &'a FlagGrid, fm_flags: &'a mut Grid<i32>, levelset: &'a mut RealGrid, max_time: Real, tdir: i32, vel_transport: Option<&'a mut VecGrid>) -> Self {
         Self { levelset, flags, fm_flags, vel_transport, max_time: max_time * tdir as Real, tdir, heap: BinaryHeap::new(), weights: [0.0; 6] }
     }
@@ -121,7 +101,6 @@ impl<'a> FastMarch<'a> {
         for w in self.weights.iter_mut() { *w *= norm; }
     }
 
-    /// Upstream calculateDistance (Err mirrors errMsg "Invalid invcnt").
     pub fn calculate_distance(&mut self, idx: Vec3i) -> Result<Real, Error> {
         let (mut okcnt, mut invcnt) = (0i32, 0i32);
         let mut v = [0.0f32; 3];
@@ -159,7 +138,6 @@ impl<'a> FastMarch<'a> {
         Ok(ret)
     }
 
-    /// Upstream addToList(p, src).
     pub fn add_to_list(&mut self, p: Vec3i, src: Vec3i) {
         if !self.levelset.is_in_bounds_bnd(p, 1) { return; }
         let idx = self.idx(p);
@@ -184,11 +162,9 @@ impl<'a> FastMarch<'a> {
         }
     }
 
-    /// Read accessors for seeding loops in levelset reinit (levelset.cpp).
     pub fn phi_at(&self, p: Vec3i) -> Real { *self.levelset.get_pos(p) }
     pub fn fm_flag_at(&self, p: Vec3i) -> i32 { *self.fm_flags.get_pos(p) }
     pub fn set_fm_flag(&mut self, p: Vec3i, v: i32) { self.fm_flags.set(p.x, p.y, p.z, v); }
-    /// Upstream isAtInterface<inward> (levelset.cpp helper).
     pub fn is_at_interface(&self, inward: bool, p: Vec3i) -> bool {
         const NB: [(i32, i32, i32); 6] = [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)];
         let max = if self.levelset.is_3d() { 6 } else { 4 };
@@ -203,10 +179,8 @@ impl<'a> FastMarch<'a> {
         false
     }
 
-    /// Recover the borrowed grids (levelset reinit sequencing).
     pub fn into_parts(self) -> (&'a mut RealGrid, &'a mut Grid<i32>) { (self.levelset, self.fm_flags) }
 
-    /// Upstream performMarching().
     pub fn perform_marching(&mut self) -> Result<(), Error> {
         while let Some(ce) = self.heap.pop() {
             let p = ce.p;
@@ -225,7 +199,6 @@ impl<'a> FastMarch<'a> {
     }
 }
 
-/// Upstream SetLevelsetBoundaries kernel (sequential, full grid).
 pub fn set_levelset_boundaries(phi: &mut RealGrid) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -238,7 +211,6 @@ pub fn set_levelset_boundaries(phi: &mut RealGrid) {
     }
 }
 
-/// Upstream getNormal (clamped central differences; 2D z-difference is 0).
 pub fn get_normal(data: &RealGrid, i0: i32, j0: i32, k0: i32) -> Vec3 {
     let (mut i, mut j, mut k) = (i0, j0, k0);
     if i > data.get_size_x() - 2 { i = data.get_size_x() - 2; }
@@ -256,7 +228,6 @@ pub fn get_normal(data: &RealGrid, i0: i32, j0: i32, k0: i32) -> Vec3 {
         data.get(i, j, k + kd) - data.get(i, j, k - kd))
 }
 
-/// Upstream knUnprojectNormalComp (bnd=1).
 pub fn kn_unproject_normal_comp(_flags: &FlagGrid, vel: &mut VecGrid, phi: &RealGrid, max_dist: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -295,7 +266,6 @@ fn extrapolate_mac_step(vel: &mut VecGrid, tmp: &Grid<i32>, tmp_mut: &mut Grid<i
     }
 }
 
-/// Upstream knExtrapolateIntoBnd (bnd=0; later axes overwrite, then /count — faithful).
 pub fn kn_extrapolate_into_bnd(flags: &FlagGrid, vel: &mut VecGrid, vel_tmp: &VecGrid) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -335,7 +305,6 @@ pub fn kn_extrapolate_into_bnd(flags: &FlagGrid, vel: &mut VecGrid, vel_tmp: &Ve
     }
 }
 
-/// Upstream extrapolateMACSimple(flags, vel, distance=4, phiObs, intoObs).
 pub fn extrapolate_mac_simple(flags: &FlagGrid, vel: &mut VecGrid, distance: i32, phi_obs: Option<&RealGrid>, into_obs: bool) {
     let size = flags.get_size();
     let dim = if flags.is_3d() { 3 } else { 2 };
@@ -354,7 +323,6 @@ pub fn extrapolate_mac_simple(flags: &FlagGrid, vel: &mut VecGrid, distance: i32
             if mark { tmp.set(i, j, k, 1); }
         }
         for d in 1..1 + distance {
-            // kernel reads/writes the same tmp grid; split via clone-per-step semantics of upstream sequential kernel:
             let snapshot = tmp.clone();
             extrapolate_mac_step(vel, &snapshot, &mut tmp, d, c as usize);
         }
@@ -366,7 +334,6 @@ pub fn extrapolate_mac_simple(flags: &FlagGrid, vel: &mut VecGrid, distance: i32
     kn_extrapolate_into_bnd(flags, vel, &vel_tmp);
 }
 
-/// Upstream extrapolateMACFromWeight(vel, weight, distance=2) (weight destroyed).
 pub fn extrapolate_mac_from_weight(vel: &mut VecGrid, weight: &mut VecGrid, distance: i32) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     let dim = if is3 { 3 } else { 2 };
@@ -441,7 +408,6 @@ fn ls_extrapolate_steps_real(phi: &mut RealGrid, tmp: &mut Grid<i32>, distance: 
     }
 }
 
-/// Upstream extrapolateLsSimple(phi, distance=4, inside=false).
 pub fn extrapolate_ls_simple(phi: &mut RealGrid, distance: i32, inside: bool) {
     let mut tmp = Grid::<i32>::new(phi.get_size(), phi.is_3d());
     tmp.clear();
@@ -455,7 +421,6 @@ pub fn extrapolate_ls_simple(phi: &mut RealGrid, distance: i32, inside: bool) {
     ls_extrapolate_steps_real(phi, &mut tmp, distance, direction);
 }
 
-/// Upstream extrapolateVec3Simple(vel, phi, distance=4, inside=false).
 pub fn extrapolate_vec3_simple(vel: &mut VecGrid, phi: &RealGrid, distance: i32, inside: bool) {
     let mut tmp = Grid::<i32>::new(phi.get_size(), phi.is_3d());
     tmp.clear();
@@ -498,16 +463,15 @@ mod tests {
         h.push(FmHeapEntry { p: Vec3i::new(1, 0, 0), time: 5.0, out_dir: true });
         h.push(FmHeapEntry { p: Vec3i::new(2, 0, 0), time: 3.0, out_dir: true });
         h.push(FmHeapEntry { p: Vec3i::new(3, 0, 0), time: 4.0, out_dir: true });
-        assert_eq!(h.pop().unwrap().time, 3.0); // Out: smallest first
+        assert_eq!(h.pop().unwrap().time, 3.0);
         let mut h2 = BinaryHeap::new();
         for t in [5.0f32, 3.0, 4.0] { h2.push(FmHeapEntry { p: Vec3i::new(0, 0, 0), time: t, out_dir: false }); }
-        assert_eq!(h2.pop().unwrap().time, 5.0); // In: largest first
+        assert_eq!(h2.pop().unwrap().time, 5.0);
     }
     #[test] fn marching_in_and_out() {
         let size = Vec3i::new(7, 7, 7);
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_EMPTY);
-        // inside march (TDIR=-1): seed phi=-1 at center
         let mut phi = RealGrid::new(size, true);
         phi.set_const(99.0); phi.set(3, 3, 3, -1.0);
         let mut fmflags = Grid::<i32>::new(size, true);
@@ -521,7 +485,6 @@ mod tests {
         drop(fm);
         assert!((phi[(4, 3, 3)] + 2.0).abs() < 1e-6, "{}", phi[(4, 3, 3)]);
         assert!(phi[(5, 3, 3)] <= -2.0, "{}", phi[(5, 3, 3)]);
-        // outside march (TDIR=+1): seed phi=1
         let mut phi2 = RealGrid::new(size, true);
         phi2.set_const(-99.0); phi2.set(3, 3, 3, 1.0);
         let mut ff2 = Grid::<i32>::new(size, true);
@@ -542,7 +505,7 @@ mod tests {
         flags.set(2, 2, 2, TYPE_FLUID);
         val.set(2, 2, 2, 7.0);
         transp_touch_scalar(&mut val, &flags, 2, 2, 2, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(val[(2, 2, 2)], 7.0); // non-empty: untouched
+        assert_eq!(val[(2, 2, 2)], 7.0);
         let mut phi = RealGrid::new(size, true);
         for k in 0..5 { for j in 0..5 { for i in 0..5 { phi.set(i, j, k, i as Real); } } }
         set_levelset_boundaries(&mut phi);
@@ -556,10 +519,10 @@ mod tests {
         let mut phi = RealGrid::new(size, true);
         for k in 0..7 { for j in 0..7 { for i in 0..7 { phi.set(i, j, k, if i < 3 { -1.0 } else { 5.0 }); } } }
         extrapolate_ls_simple(&mut phi, 4, false);
-        assert_eq!(phi[(3, 3, 3)], 5.0); // first outside layer keeps its value
-        assert_eq!(phi[(4, 3, 3)], 6.0); // avg(5)+direction(1)
-        assert_eq!(phi[(5, 5, 5)], 7.0); // reached at d=3: avg(6)+direction(1)
-        assert_eq!(phi[(6, 3, 3)], 5.0); // boundary index 6 not processed (bnd=1)
+        assert_eq!(phi[(3, 3, 3)], 5.0);
+        assert_eq!(phi[(4, 3, 3)], 6.0);
+        assert_eq!(phi[(5, 5, 5)], 7.0);
+        assert_eq!(phi[(6, 3, 3)], 5.0);
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_EMPTY);
         for k in 1..6 { for j in 1..6 { for i in 1..3 { flags.set(i, j, k, TYPE_FLUID); } } }

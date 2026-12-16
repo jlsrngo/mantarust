@@ -1,10 +1,3 @@
-//! Port of upstream source/plugin/waveletturbulence.cpp.
-//! Deviations: noise evaluation takes (time, dx) explicitly (upstream
-//! solver parent); interpolate kernels return Error on bad order
-//! (upstream assertMsg); extrapolateSimpleFlags split into typed
-//! Real/i32/Vec3 functions (upstream GridBase* type dispatch);
-//! debugGridInfo-style prints dropped here (none in this file except
-//! the extrapolate early-out debMsg, kept).
 
 use crate::commonkernels::{curl_op, get_centered_kernel, get_component, grid_norm_kernel};
 use crate::general::Error;
@@ -13,7 +6,6 @@ use crate::kernel;
 use crate::noisefield::WaveletNoiseField;
 use crate::vectorbase::{dot, norm, norm_square, Real, Vec3, Vec3i};
 
-/// Upstream calcGridSizeFactorMod.
 pub fn calc_grid_size_factor_mod(s1: Vec3i, s2_in: Vec3i, opt_size: Vec3i, scale: Vec3, offset: Vec3) -> (Vec3, Vec3) {
     let mut s2 = s2_in;
     for c in 0..3 {
@@ -25,7 +17,6 @@ pub fn calc_grid_size_factor_mod(s1: Vec3i, s2_in: Vec3i, opt_size: Vec3i, scale
     (source_factor, ret_off)
 }
 
-/// Upstream knInterpolateGridTempl kernel.
 pub fn kn_interpolate_grid_templ<T: Clone + crate::interpol::CubicCell>(target: &mut Grid<T>, source: &Grid<T>, source_factor: Vec3, offset: Vec3, order_space: i32) -> Result<(), Error> {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -37,19 +28,16 @@ pub fn kn_interpolate_grid_templ<T: Clone + crate::interpol::CubicCell>(target: 
     Ok(())
 }
 
-/// Upstream interpolateGrid.
 pub fn interpolate_grid(target: &mut RealGrid, source: &RealGrid, scale: Vec3, offset: Vec3, size: Vec3i, order_space: i32) -> Result<(), Error> {
     let (sf, off2) = calc_grid_size_factor_mod(source.get_size(), target.get_size(), size, scale, offset);
     kn_interpolate_grid_templ(target, source, sf, off2, order_space)
 }
 
-/// Upstream interpolateGridVec3.
 pub fn interpolate_grid_vec3(target: &mut VecGrid, source: &VecGrid, scale: Vec3, offset: Vec3, size: Vec3i, order_space: i32) -> Result<(), Error> {
     let (sf, off2) = calc_grid_size_factor_mod(source.get_size(), target.get_size(), size, scale, offset);
     kn_interpolate_grid_templ(target, source, sf, off2, order_space)
 }
 
-/// Upstream KnInterpolateMACGrid kernel.
 pub fn kn_interpolate_mac_grid(target: &mut VecGrid, source: &VecGrid, source_factor: Vec3, off: Vec3, order_space: i32) -> Result<(), Error> {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -65,13 +53,11 @@ pub fn kn_interpolate_mac_grid(target: &mut VecGrid, source: &VecGrid, source_fa
     Ok(())
 }
 
-/// Upstream interpolateMACGrid.
 pub fn interpolate_mac_grid(target: &mut VecGrid, source: &VecGrid, scale: Vec3, offset: Vec3, size: Vec3i, order_space: i32) -> Result<(), Error> {
     let (sf, off2) = calc_grid_size_factor_mod(source.get_size(), target.get_size(), size, scale, offset);
     kn_interpolate_mac_grid(target, source, sf, off2, order_space)
 }
 
-/// Upstream knApplySimpleNoiseVec3 kernel (time/dx explicit).
 pub fn kn_apply_simple_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletNoiseField, scale: Real, weight: Option<&RealGrid>, time: Real, dx: Real) {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -81,12 +67,10 @@ pub fn kn_apply_simple_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise:
         *cell += noise.evaluate_curl(Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5), time, dx) * scale * factor;
     }
 }
-/// Upstream applySimpleNoiseVec3.
 pub fn apply_simple_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletNoiseField, scale: Real, weight: Option<&RealGrid>, time: Real, dx: Real) {
     kn_apply_simple_noise_vec3(flags, target, noise, scale, weight, time, dx);
 }
 
-/// Upstream knApplySimpleNoiseReal kernel (time/dx explicit).
 pub fn kn_apply_simple_noise_real(flags: &FlagGrid, target: &mut RealGrid, noise: &WaveletNoiseField, scale: Real, weight: Option<&RealGrid>, time: Real, dx: Real) {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -96,12 +80,10 @@ pub fn kn_apply_simple_noise_real(flags: &FlagGrid, target: &mut RealGrid, noise
         target.set(i, j, k, v);
     }
 }
-/// Upstream applySimpleNoiseReal.
 pub fn apply_simple_noise_real(flags: &FlagGrid, target: &mut RealGrid, noise: &WaveletNoiseField, scale: Real, weight: Option<&RealGrid>, time: Real, dx: Real) {
     kn_apply_simple_noise_real(flags, target, noise, scale, weight, time, dx);
 }
 
-/// Upstream knApplyNoiseVec3 kernel (time/dx explicit).
 #[allow(clippy::too_many_arguments)]
 pub fn kn_apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletNoiseField, scale: Real, scale_spatial: Real, weight: Option<&RealGrid>, uv: Option<&VecGrid>, uv_interpol: bool, source_factor: Vec3, time: Real, dx: Real) {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
@@ -126,7 +108,6 @@ pub fn kn_apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &Wavel
     }
 }
 
-/// Upstream applyNoiseVec3 (time/dx explicit).
 pub fn apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletNoiseField, scale: Real, scale_spatial: Real, weight: Option<&RealGrid>, uv: Option<&VecGrid>, time: Real, dx: Real) {
     let mut uv_interpol = false;
     let mut source_factor = Vec3::splat(1.0);
@@ -143,7 +124,6 @@ pub fn apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletN
     kn_apply_noise_vec3(flags, target, noise, scale, scale_spatial, weight, uv, uv_interpol, source_factor, time, dx);
 }
 
-/// Upstream KnApplyComputeEnergy kernel.
 pub fn kn_apply_compute_energy(flags: &FlagGrid, vel: &VecGrid, energy: &mut RealGrid) {
     let (sx, sy, sz, is3) = (energy.get_size_x(), energy.get_size_y(), energy.get_size_z(), energy.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -155,18 +135,15 @@ pub fn kn_apply_compute_energy(flags: &FlagGrid, vel: &VecGrid, energy: &mut Rea
         energy.set(i, j, k, e);
     }
 }
-/// Upstream computeEnergy.
 pub fn compute_energy(flags: &FlagGrid, vel: &VecGrid, energy: &mut RealGrid) {
     kn_apply_compute_energy(flags, vel, energy);
 }
 
-/// Upstream computeWaveletCoeffs.
 pub fn compute_wavelet_coeffs(input: &mut RealGrid) {
     let (mut t1, mut t2) = (RealGrid::new(input.get_size(), input.is_3d()), RealGrid::new(input.get_size(), input.is_3d()));
     WaveletNoiseField::compute_coefficients(input, &mut t1, &mut t2);
 }
 
-/// Upstream computeVorticity.
 pub fn compute_vorticity(vel: &VecGrid, vorticity: &mut VecGrid, norm: Option<&mut RealGrid>) {
     let mut vel_center = VecGrid::new(vel.get_size(), vel.is_3d());
     get_centered_kernel(&mut vel_center, vel);
@@ -176,7 +153,6 @@ pub fn compute_vorticity(vel: &VecGrid, vorticity: &mut VecGrid, norm: Option<&m
     }
 }
 
-/// Upstream KnComputeStrainRateMag kernel (bnd=1).
 pub fn kn_compute_strain_rate_mag(vel: &VecGrid, vel_center: &VecGrid, prod: &mut RealGrid) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -200,15 +176,12 @@ pub fn kn_compute_strain_rate_mag(vel: &VecGrid, vel_center: &VecGrid, prod: &mu
         prod.set(i, j, k, s2);
     }
 }
-/// Upstream computeStrainRateMag.
 pub fn compute_strain_rate_mag(vel: &VecGrid, mag: &mut RealGrid) {
     let mut vel_center = VecGrid::new(vel.get_size(), vel.is_3d());
     get_centered_kernel(&mut vel_center, vel);
     kn_compute_strain_rate_mag(vel, &vel_center, mag);
 }
 
-/// Values averaging over int counts for extrapolateSimpleFlagsHelper
-/// (upstream T avgVal / nbs; int version truncates).
 pub trait ExtrapVal: Clone + Default + std::ops::AddAssign {
     fn div_count(self, n: Real) -> Self;
 }
@@ -266,20 +239,16 @@ fn extrapolate_simple_flags_impl<T: ExtrapVal>(flags: &FlagGrid, val: &mut Grid<
     }
 }
 
-/// Upstream extrapolateSimpleFlagsHelper<Real> (typed dispatch).
 pub fn extrapolate_simple_flags_real(flags: &FlagGrid, val: &mut RealGrid, distance: i32, flag_from: i32, flag_to: i32) {
     extrapolate_simple_flags_impl(flags, val, distance, flag_from, flag_to);
 }
-/// Upstream extrapolateSimpleFlagsHelper<int> (typed dispatch).
 pub fn extrapolate_simple_flags_int(flags: &FlagGrid, val: &mut Grid<i32>, distance: i32, flag_from: i32, flag_to: i32) {
     extrapolate_simple_flags_impl(flags, val, distance, flag_from, flag_to);
 }
-/// Upstream extrapolateSimpleFlagsHelper<Vec3> (typed dispatch).
 pub fn extrapolate_simple_flags_vec3(flags: &FlagGrid, val: &mut VecGrid, distance: i32, flag_from: i32, flag_to: i32) {
     extrapolate_simple_flags_impl(flags, val, distance, flag_from, flag_to);
 }
 
-/// Upstream getCurl.
 pub fn get_curl(vel: &VecGrid, vort: &mut RealGrid, comp: i32) {
     let mut vel_center = VecGrid::new(vel.get_size(), vel.is_3d());
     get_centered_kernel(&mut vel_center, vel);

@@ -1,13 +1,9 @@
-//! Port of upstream source/plugin/waves.cpp.
-//! Deviations: dt explicit in cgSolveWE (upstream solver parent);
-//! GridCg owns its grids, recovered via into_dst().
 
 use crate::conjugategrad::{apply_matrix_2d, make_laplace_matrix, ApplyMat, GridCg};
 use crate::grid::{FlagGrid, RealGrid};
 use crate::kernel;
 use crate::vectorbase::Real;
 
-/// Upstream knCalcSecDeriv2d kernel (bnd=1).
 pub fn kn_calc_sec_deriv_2d(v: &RealGrid, ret: &mut RealGrid) {
     let (sx, sy, sz, is3) = (v.get_size_x(), v.get_size_y(), v.get_size_z(), v.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -17,12 +13,10 @@ pub fn kn_calc_sec_deriv_2d(v: &RealGrid, ret: &mut RealGrid) {
         ret.set(i, j, k, val);
     }
 }
-/// Upstream calcSecDeriv2d.
 pub fn calc_sec_deriv_2d(v: &RealGrid, curv: &mut RealGrid) {
     kn_calc_sec_deriv_2d(v, curv);
 }
 
-/// Upstream knTotalSum kernel (bnd=1, reduce=+).
 pub fn kn_total_sum(h: &RealGrid) -> f64 {
     let (sx, sy, sz, is3) = (h.get_size_x(), h.get_size_y(), h.get_size_z(), h.is_3d());
     let mut sum = 0.0f64;
@@ -31,18 +25,15 @@ pub fn kn_total_sum(h: &RealGrid) -> f64 {
     }
     sum
 }
-/// Upstream totalSum.
 pub fn total_sum(height: &RealGrid) -> Real {
     kn_total_sum(height) as Real
 }
-/// Upstream normalizeSumTo.
 pub fn normalize_sum_to(height: &mut RealGrid, target: Real) {
     let sum = kn_total_sum(height);
     let factor = target as f64 / sum;
     height.mult_const(factor as Real);
 }
 
-/// Upstream MakeRhsWE kernel (bnd=1).
 pub fn make_rhs_we(_flags: &FlagGrid, rhs: &mut RealGrid, ut: &RealGrid, utm1: &RealGrid, s: Real, crank_nic: bool) {
     let (sx, sy, sz, is3) = (rhs.get_size_x(), rhs.get_size_y(), rhs.get_size_z(), rhs.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -54,7 +45,6 @@ pub fn make_rhs_we(_flags: &FlagGrid, rhs: &mut RealGrid, ut: &RealGrid, utm1: &
     }
 }
 
-/// Upstream cgSolveWE (dt explicit).
 pub fn cg_solve_we(flags: &FlagGrid, ut: &mut RealGrid, utm1: &mut RealGrid, out: &mut RealGrid, crank_nic: bool, c_sqr: Real, cg_max_iter_fac: Real, cg_accuracy: Real, dt: Real) {
     let size = flags.get_size();
     let is3 = flags.is_3d();
@@ -139,7 +129,6 @@ mod tests {
     }
 
     #[test] fn cg_solve_exact_and_swap() {
-        // 2D flags
         let size = Vec3i::new(5, 5, 1);
         let mut flags = FlagGrid::flag_new(size, false);
         flags.set_const(TYPE_FLUID);
@@ -149,11 +138,9 @@ mod tests {
         utm1.set_const(5.0);
         let mut out = RealGrid::new(size, false);
         cg_solve_we(&flags, &mut ut, &mut utm1, &mut out, false, 0.5, 1.5, 1e-5, 1.0);
-        // swap semantics: utm1 holds old ut exactly; ut holds solution == out
         assert!(utm1.data().iter().all(|v| *v == 1.0));
         assert_eq!(ut.data(), out.data());
         assert!(ut.data().iter().all(|v| v.is_finite()));
-        // independently verify A * ut == rhs at the center cell
         let (mut a0, mut ai, mut aj, mut ak) = (RealGrid::new(size, false), RealGrid::new(size, false), RealGrid::new(size, false), RealGrid::new(size, false));
         make_laplace_matrix(&flags, &mut a0, &mut ai, &mut aj, &mut ak, None);
         let s = 0.25f32;

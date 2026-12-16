@@ -1,7 +1,3 @@
-//! Port of upstream source/plugin/numpyconvert.cpp.
-//! Deviation: PyArrayContainer (numpy C-API) becomes typed slices +
-//! explicit dims [z,y,x]; upstream assertMsg becomes panic with the
-//! same messages. Layout/copy semantics identical (flat index order).
 
 use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
 use crate::kernel;
@@ -28,7 +24,6 @@ fn check_dims_vector(dims: [usize; 3], size: Vec3i, total_elements: usize) {
     );
 }
 
-/// Upstream copyArrayToGridScalar<Real> from f32 source.
 pub fn copy_array_to_grid_real_f32(source: &[f32], dims: [usize; 3], target: &mut RealGrid) {
     check_dims_scalar(dims, target.get_size());
     target.set_const(0.0);
@@ -36,7 +31,6 @@ pub fn copy_array_to_grid_real_f32(source: &[f32], dims: [usize; 3], target: &mu
         target.data_mut()[idx] = source[idx] as Real;
     }
 }
-/// Upstream copyArrayToGridScalar<Real> from f64 source.
 pub fn copy_array_to_grid_real_f64(source: &[f64], dims: [usize; 3], target: &mut RealGrid) {
     check_dims_scalar(dims, target.get_size());
     target.set_const(0.0);
@@ -44,7 +38,6 @@ pub fn copy_array_to_grid_real_f64(source: &[f64], dims: [usize; 3], target: &mu
         target.data_mut()[idx] = source[idx] as Real;
     }
 }
-/// Upstream copyArrayToGridScalar<Real> from i32 source (cast).
 pub fn copy_array_to_grid_real_i32(source: &[i32], dims: [usize; 3], target: &mut RealGrid) {
     check_dims_scalar(dims, target.get_size());
     target.set_const(0.0);
@@ -52,21 +45,18 @@ pub fn copy_array_to_grid_real_i32(source: &[i32], dims: [usize; 3], target: &mu
         target.data_mut()[idx] = source[idx] as Real;
     }
 }
-/// Upstream copyGridToArrayScalar<Real> into f32 target.
 pub fn copy_grid_to_array_real_f32(source: &RealGrid, target: &mut [f32], dims: [usize; 3]) {
     check_dims_scalar(dims, source.get_size());
     for (idx, v) in source.data().iter().enumerate() {
         target[idx] = *v as f32;
     }
 }
-/// Upstream copyGridToArrayScalar<Real> into f64 target.
 pub fn copy_grid_to_array_real_f64(source: &RealGrid, target: &mut [f64], dims: [usize; 3]) {
     check_dims_scalar(dims, source.get_size());
     for (idx, v) in source.data().iter().enumerate() {
         target[idx] = *v as f64;
     }
 }
-/// Upstream copyArrayToGridScalar<FlagGrid> from i32 source.
 pub fn copy_array_to_grid_flag_i32(source: &[i32], dims: [usize; 3], target: &mut FlagGrid) {
     check_dims_scalar(dims, target.get_size());
     target.set_const(0);
@@ -74,7 +64,6 @@ pub fn copy_array_to_grid_flag_i32(source: &[i32], dims: [usize; 3], target: &mu
         target.data_mut()[idx] = source[idx];
     }
 }
-/// Upstream copyArrayToGridScalar<FlagGrid> from f32 source (cast).
 pub fn copy_array_to_grid_flag_f32(source: &[f32], dims: [usize; 3], target: &mut FlagGrid) {
     check_dims_scalar(dims, target.get_size());
     target.set_const(0);
@@ -82,44 +71,37 @@ pub fn copy_array_to_grid_flag_f32(source: &[f32], dims: [usize; 3], target: &mu
         target.data_mut()[idx] = source[idx] as i32;
     }
 }
-/// Upstream copyGridToArrayScalar<FlagGrid> into i32 target.
 pub fn copy_grid_to_array_flag_i32(source: &FlagGrid, target: &mut [i32], dims: [usize; 3]) {
     check_dims_scalar(dims, source.get_size());
     for (idx, v) in source.data().iter().enumerate() {
         target[idx] = *v;
     }
 }
-/// Upstream copyGridToArrayScalar<FlagGrid> into f32 target (cast).
 pub fn copy_grid_to_array_flag_f32(source: &FlagGrid, target: &mut [f32], dims: [usize; 3]) {
     check_dims_scalar(dims, source.get_size());
     for (idx, v) in source.data().iter().enumerate() {
         target[idx] = *v as f32;
     }
 }
-/// Upstream copyArrayToGridLevelset (= RealGrid f32).
 pub fn copy_array_to_grid_levelset_f32(source: &[f32], dims: [usize; 3], target: &mut RealGrid) {
     copy_array_to_grid_real_f32(source, dims, target);
 }
-/// Upstream copyGridToArrayLevelset (= RealGrid f32).
 pub fn copy_grid_to_array_levelset_f32(source: &RealGrid, target: &mut [f32], dims: [usize; 3]) {
     copy_grid_to_array_real_f32(source, target, dims);
 }
 
-/// Upstream copyArrayToGridVector<Grid<Vec3>> from f32 source.
 pub fn copy_array_to_grid_vec3_f32(source: &[f32], dims: [usize; 3], target: &mut VecGrid) {
     check_dims_vector(dims, target.get_size(), source.len());
     for idx in 0..target.len() {
         target.data_mut()[idx] = Vec3::new(source[idx * 3], source[idx * 3 + 1], source[idx * 3 + 2]);
     }
 }
-/// Upstream copyArrayToGridVector<Grid<Vec3>> from f64 source.
 pub fn copy_array_to_grid_vec3_f64(source: &[f64], dims: [usize; 3], target: &mut VecGrid) {
     check_dims_vector(dims, target.get_size(), source.len());
     for idx in 0..target.len() {
         target.data_mut()[idx] = Vec3::new(source[idx * 3] as Real, source[idx * 3 + 1] as Real, source[idx * 3 + 2] as Real);
     }
 }
-/// Upstream copyGridToArrayVector<Grid<Vec3>> into f32 target.
 pub fn copy_grid_to_array_vec3_f32(source: &VecGrid, target: &mut [f32], dims: [usize; 3]) {
     check_dims_vector(dims, source.get_size(), target.len());
     for (idx, v) in source.data().iter().enumerate() {
@@ -128,7 +110,6 @@ pub fn copy_grid_to_array_vec3_f32(source: &VecGrid, target: &mut [f32], dims: [
         target[idx * 3 + 2] = v.z;
     }
 }
-/// Upstream copyGridToArrayVector<Grid<Vec3>> into f64 target.
 pub fn copy_grid_to_array_vec3_f64(source: &VecGrid, target: &mut [f64], dims: [usize; 3]) {
     check_dims_vector(dims, source.get_size(), target.len());
     for (idx, v) in source.data().iter().enumerate() {
@@ -138,34 +119,28 @@ pub fn copy_grid_to_array_vec3_f64(source: &VecGrid, target: &mut [f64], dims: [
     }
 }
 
-/// Upstream copyArrayToPdataInt.
 pub fn copy_array_to_pdata_int(source: &[i32], target: &mut ParticleDataImpl<i32>) {
     assert!(source.len() == target.data.len(), "The size of the numpy array doesn't match the size of the pdata field!");
     target.data.copy_from_slice(source);
 }
-/// Upstream copyPdataToArrayInt.
 pub fn copy_pdata_to_array_int(source: &ParticleDataImpl<i32>, target: &mut [i32]) {
     assert!(target.len() == source.data.len(), "The size of the numpy array doesn't match the size of the pdata field!");
     target.copy_from_slice(&source.data);
 }
-/// Upstream copyArrayToPdataReal.
 pub fn copy_array_to_pdata_real(source: &[Real], target: &mut ParticleDataImpl<Real>) {
     assert!(source.len() == target.data.len(), "The size of the numpy array doesn't match the size of the pdata field!");
     target.data.copy_from_slice(source);
 }
-/// Upstream copyPdataToArrayReal.
 pub fn copy_pdata_to_array_real(source: &ParticleDataImpl<Real>, target: &mut [Real]) {
     assert!(target.len() == source.data.len(), "The size of the numpy array doesn't match the size of the pdata field!");
     target.copy_from_slice(&source.data);
 }
-/// Upstream copyArrayToPdataVec3.
 pub fn copy_array_to_pdata_vec3(source: &[Real], target: &mut ParticleDataImpl<Vec3>) {
     assert!(source.len() == target.data.len() * 3, "The size of the numpy array doesn't match the size of the pdata field!");
     for (i, v) in target.data.iter_mut().enumerate() {
         *v = Vec3::new(source[i * 3], source[i * 3 + 1], source[i * 3 + 2]);
     }
 }
-/// Upstream copyPdataToArrayVec3.
 pub fn copy_pdata_to_array_vec3(source: &ParticleDataImpl<Vec3>, target: &mut [Real]) {
     assert!(target.len() == source.data.len() * 3, "The size of the numpy array doesn't match the size of the pdata field!");
     for (i, v) in source.data.iter().enumerate() {
@@ -192,14 +167,12 @@ mod tests {
         let mut grid2 = RealGrid::new(size, true);
         copy_array_to_grid_real_f32(&arr, [2, 2, 3], &mut grid2);
         assert_eq!(grid.data(), grid2.data());
-        // f64 out / i32 in casts
         let mut arr64 = vec![0.0f64; 12];
         copy_grid_to_array_real_f64(&grid, &mut arr64, [2, 2, 3]);
         assert_eq!(arr64[5], grid.data()[5] as f64);
         let mut grid3 = RealGrid::new(size, true);
         copy_array_to_grid_real_i32(&vec![3i32; 12], [2, 2, 3], &mut grid3);
         assert!(grid3.data().iter().all(|v| *v == 3.0));
-        // flag roundtrip
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
         flags.set(1, 0, 0, TYPE_OBSTACLE);
@@ -209,7 +182,6 @@ mod tests {
         let mut flags2 = FlagGrid::flag_new(size, true);
         copy_array_to_grid_flag_i32(&iarr, [2, 2, 3], &mut flags2);
         assert_eq!(flags.data(), flags2.data());
-        // mismatch panics (dims order and size)
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut g = RealGrid::new(size, true);
             copy_array_to_grid_real_f32(&arr, [3, 2, 2], &mut g);
@@ -236,7 +208,6 @@ mod tests {
         let mut grid2 = VecGrid::new(size, true);
         copy_array_to_grid_vec3_f32(&arr, [1, 2, 2], &mut grid2);
         assert_eq!(grid.data(), grid2.data());
-        // pdata
         let pd = PdataReal::from_data(vec![1.0, 2.0, 3.0]);
         let mut rout = vec![0.0f32; 3];
         copy_pdata_to_array_real(&pd, &mut rout);

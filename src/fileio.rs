@@ -1,17 +1,10 @@
-//! Port of upstream source/fileio/mantaio.h + ioutil.cpp (step 19A).
-//!
-//! Contains the Uni header structs (grid / mesh / particle), the legacy
-//! Uni header structs used by getUniFileSize, and the safeGzopen helper
-//! (upstream uses zlib gzFile; .uni files are gzip compressed).
 
 use crate::general::Error;
 use crate::vectorbase::Real;
 use std::io::{Read as _, Write as _};
 use std::mem::size_of;
 
-/// STR_LEN_GRID (upstream iogrids.cpp).
 const STR_LEN_GRID: usize = 252;
-/// STR_LEN_PDATA (upstream iomeshes.cpp / ioparticles.cpp).
 const STR_LEN_PDATA: usize = 256;
 
 fn le_i32(b: &[u8], off: usize) -> i32 {
@@ -26,9 +19,6 @@ fn le_array<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
     b[off..off + N].try_into().unwrap()
 }
 
-/// Format an f32 like C++ default ostream formatting (std::defaultfloat,
-/// precision 6 — equivalent to printf "%g" on the promoted double).
-/// Used by the text writers (grid Txt, mesh Obj) to match upstream bytes.
 pub fn format_f32_g(v: Real) -> String {
     if v.is_nan() {
         return if v.is_sign_negative() { "-nan".to_string() } else { "nan".to_string() };
@@ -40,8 +30,6 @@ pub fn format_f32_g(v: Real) -> String {
         return if v.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
     }
     let d = v as f64;
-    // %.5e yields the exponent of the rounded (6 significant digit) value,
-    // which is what %g uses for its fixed/scientific decision.
     let sci = format!("{:.5e}", d);
     let (mant_s, exp_s) = sci.split_once('e').unwrap();
     let exp: i32 = exp_s.parse().unwrap();
@@ -59,9 +47,6 @@ pub fn format_f32_g(v: Real) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// UniHeader (v4, grid)
-// ---------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniHeader {
@@ -124,9 +109,6 @@ impl UniHeader {
     }
 }
 
-// ---------------------------------------------------------------------------
-// UniLegacyHeader3 (legacy v3, used by ID MNT2 / M4T2)
-// ---------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniLegacyHeader3 {
@@ -185,9 +167,6 @@ impl UniLegacyHeader3 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// UniLegacyHeader (legacy DDF2)
-// ---------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniLegacyHeader {
@@ -248,9 +227,6 @@ impl UniLegacyHeader {
     }
 }
 
-// ---------------------------------------------------------------------------
-// UniLegacyHeader2 (legacy MNT1)
-// ---------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniLegacyHeader2 {
@@ -303,9 +279,6 @@ impl UniLegacyHeader2 {
     }
 }
 
-// ---------------------------------------------------------------------------
-// UniMeshHeader (mesh / particle Uni header; UniPartHeader is the same layout)
-// ---------------------------------------------------------------------------
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniMeshHeader {
@@ -319,7 +292,6 @@ pub struct UniMeshHeader {
     pub timestamp: u64,
 }
 
-/// Alias: upstream defines the same struct for particles (UniPartHeader).
 pub type UniPartHeader = UniMeshHeader;
 
 impl UniMeshHeader {
@@ -367,15 +339,7 @@ impl UniMeshHeader {
     }
 }
 
-// ---------------------------------------------------------------------------
-// getUniFileSize + safeGzopen
-// ---------------------------------------------------------------------------
 
-/// Upstream: void getUniFileSize(const std::string& name, int& x, int& y, int& z, int* t = NULL, std::string* info = NULL);
-/// Mirrors upstream (iogrids.cpp) exactly: a missing file (safeGzopen
-/// returns null) or an unknown ID leaves (0,0,0) and info "0,0,0" (plus
-/// ",t" when a preset t is > 0); a valid ID with a truncated header hits
-/// upstream's assertMsg, which maps to Err here.
 pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) -> Result<(), Error> {
     *x = 0;
     *y = 0;
@@ -383,7 +347,6 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
     if let Ok(file) = std::fs::File::open(name) {
         let mut gz = flate2::read::GzDecoder::new(file);
         let mut id = [0u8; 4];
-        // upstream gzread(gzf, ID, 4) is unchecked: short reads zero-pad
         let mut got = 0usize;
         while got < 4 {
             match gz.read(&mut id[got..]) {
@@ -393,7 +356,6 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
             }
         }
         if id == *b"MNT2" || id == *b"M4T2" {
-            // legacy v3
             let mut buf = [0u8; size_of::<UniLegacyHeader3>()];
             gz.read_exact(&mut buf)
                 .map_err(|_| Error::new("getUniFileSize: can't read file, no header present"))?;
@@ -402,8 +364,6 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
             *y = h.dim_y;
             *z = h.dim_z;
             if id == *b"M4T2" && t.is_some() {
-                // upstream: optionally read fourth dim (unchecked read
-                // into a zero-initialized int, so short reads give 0)
                 let mut tb = [0u8; 4];
                 let mut got = 0usize;
                 while got < 4 {
@@ -418,7 +378,6 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
                 }
             }
         } else if id == *b"MNT3" || id == *b"M4T3" {
-            // v4
             let mut buf = [0u8; size_of::<UniHeader>()];
             gz.read_exact(&mut buf)
                 .map_err(|_| Error::new("getUniFileSize: can't read file, no header present"))?;
@@ -430,7 +389,6 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
                 *tv = h.dim_t;
             }
         }
-        // unknown ID: fall through with zeros (upstream)
     }
     let mut s = format!("{},{},{}", x, y, z);
     if let Some(tv) = t.as_ref() {
@@ -443,12 +401,7 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// safeGzopen
-// ---------------------------------------------------------------------------
 
-/// Upstream: void *safeGzopen(const char *filename, const char *mode);
-/// We return a handle that can be read (mode "rb") or written (mode "wb").
 pub enum GzFile {
     Read(flate2::read::GzDecoder<std::fs::File>),
     Write(flate2::write::GzEncoder<std::fs::File>),
@@ -472,14 +425,12 @@ impl GzFile {
     }
 }
 
-/// Upstream: void *safeGzopen(const char *filename, const char *mode);
 pub fn safe_gzopen(filename: &str, mode: &str) -> Option<GzFile> {
     if mode.starts_with('r') {
         let file = std::fs::File::open(filename).ok()?;
         Some(GzFile::Read(flate2::read::GzDecoder::new(file)))
     } else {
         let file = std::fs::File::create(filename).ok()?;
-        // upstream gzopen parses a trailing level digit ("wb1" -> level 1)
         let level = mode.chars().last().and_then(|c| c.to_digit(10)).map(flate2::Compression::new).unwrap_or_default();
         Some(GzFile::Write(flate2::write::GzEncoder::new(file, level)))
     }
@@ -511,7 +462,6 @@ mod tests {
         assert_eq!(size_of::<UniHeader>(), 288);
         let h2 = UniHeader::from_bytes(&bytes).unwrap();
         assert_eq!(h, h2);
-        // manual byte layout check
         assert_eq!(bytes[0..4].to_vec(), 2i32.to_ne_bytes().to_vec());
         assert_eq!(bytes[4..8].to_vec(), 3i32.to_ne_bytes().to_vec());
         assert_eq!(bytes[8..12].to_vec(), 4i32.to_ne_bytes().to_vec());
@@ -531,7 +481,6 @@ mod tests {
         assert_eq!(size_of::<UniMeshHeader>(), 288);
         let h2 = UniMeshHeader::from_bytes(&bytes).unwrap();
         assert_eq!(h, h2);
-        // UniPartHeader is a type alias with the same layout
         let p = UniPartHeader::new(7, 1, 2, 3, 1, 4, info, 99u64);
         assert_eq!(p.to_bytes(), bytes);
     }
@@ -555,7 +504,6 @@ mod tests {
 
     #[test]
     fn get_uni_file_size_v4() {
-        // build a gzipped .uni file: ID MNT3 + UniHeader(2,3,4) + payload
         let h = UniHeader::new(2, 3, 4, 5, 1, 4, 0, 0);
         let mut data = b"MNT3".to_vec();
         data.extend_from_slice(&h.to_bytes());
@@ -575,7 +523,6 @@ mod tests {
 
     #[test]
     fn get_uni_file_size_legacy_v3() {
-        // ID MNT2 + UniLegacyHeader3(5,6,7)
         let h = UniLegacyHeader3::new(5, 6, 7, 8, 9, 10, [0u8; STR_LEN_PDATA], 0);
         let mut data = b"MNT2".to_vec();
         data.extend_from_slice(&h.to_bytes());
@@ -597,7 +544,7 @@ mod tests {
         let h = UniLegacyHeader3::new(1, 2, 3, 4, 5, 6, [0u8; STR_LEN_PDATA], 0);
         let mut data = b"M4T2".to_vec();
         data.extend_from_slice(&h.to_bytes());
-        data.extend_from_slice(&9i32.to_ne_bytes()); // dimT
+        data.extend_from_slice(&9i32.to_ne_bytes());
         let path = temp_path("mantarust_test_uni_m4t2.uni");
         write_gz_file(&path, &data);
         let mut x = 0;
@@ -650,7 +597,6 @@ mod tests {
         let mut info_opt: Option<String> = None;
         get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (0, 0, 0));
-        // upstream: preset t survives and is appended when > 0
         assert_eq!(info_opt, Some("0,0,0,4".to_string()));
         let _ = std::fs::remove_file(&path);
     }
@@ -672,7 +618,6 @@ mod tests {
 
     #[test]
     fn get_uni_file_size_m4t2_truncated_dimt() {
-        // upstream reads dimT unchecked into a zero-initialized int
         let h = UniLegacyHeader3::new(1, 2, 3, 4, 5, 6, [0u8; STR_LEN_PDATA], 0);
         let mut data = b"M4T2".to_vec();
         data.extend_from_slice(&h.to_bytes());

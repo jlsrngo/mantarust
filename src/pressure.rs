@@ -1,9 +1,3 @@
-//! Port of upstream source/plugin/pressure.cpp.
-//! Deviations: MG static cache is an explicit caller-owned
-//! Option<Box<dyn MgPrecondition>> (take_mg() added to GridCg) instead of
-//! the solver-keyed static map; PcNone skips setICPreconditioner (the
-//! upstream call would trip its own assert). Options are bundled in
-//! PressureOpts with upstream defaults.
 
 use crate::conjugategrad::{make_laplace_matrix, ApplyMat, GridCg, MgPrecondition, PreconditionType};
 use crate::general::Error;
@@ -12,13 +6,11 @@ use crate::kernel;
 use crate::multigrid::GridMg;
 use crate::vectorbase::{Real, Vec3, Vec3i};
 
-/// Upstream enum Preconditioner.
 pub const PC_NONE: i32 = 0;
 pub const PC_MIC: i32 = 1;
 pub const PC_MG_DYNAMIC: i32 = 2;
 pub const PC_MG_STATIC: i32 = 3;
 
-/// Pressure-solve options (upstream default arguments).
 #[derive(Debug, Clone, Copy)]
 pub struct PressureOpts {
     pub cg_accuracy: Real,
@@ -53,7 +45,6 @@ fn ghost_fluid_was_clamped(idx: i64, offset: i64, phi: &RealGrid, gf_clamp: Real
     theta_helper(phi.data()[idx as usize], phi.data()[(idx + offset) as usize]) < gf_clamp
 }
 
-/// Upstream MakeRhs kernel. Returns (cnt, sum).
 pub fn make_rhs(flags: &FlagGrid, rhs: &mut RealGrid, vel: &VecGrid, per_cell_corr: Option<&RealGrid>, fractions: Option<&VecGrid>, obvel: Option<&VecGrid>, phi: Option<&RealGrid>, curv: Option<&RealGrid>, surf_tens: Real, gf_clamp: Real) -> (i32, f64) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     let (mut cnt, mut sum) = (0i32, 0.0f64);
@@ -104,7 +95,6 @@ pub fn make_rhs(flags: &FlagGrid, rhs: &mut RealGrid, vel: &VecGrid, per_cell_co
     (cnt, sum)
 }
 
-/// Upstream knCorrectVelocity kernel (bnd=1).
 pub fn kn_correct_velocity(flags: &FlagGrid, vel: &mut VecGrid, pressure: &RealGrid) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -128,7 +118,6 @@ pub fn kn_correct_velocity(flags: &FlagGrid, vel: &mut VecGrid, pressure: &RealG
     }
 }
 
-/// Upstream ApplyGhostFluidDiagonal kernel (bnd=1).
 pub fn apply_ghost_fluid_diagonal(a0: &mut RealGrid, flags: &FlagGrid, phi: &RealGrid, gf_clamp: Real) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     let (x, y, z) = (flags.get_stride_x(), flags.get_stride_y(), flags.get_stride_z());
@@ -147,7 +136,6 @@ pub fn apply_ghost_fluid_diagonal(a0: &mut RealGrid, flags: &FlagGrid, phi: &Rea
     }
 }
 
-/// Upstream knCorrectVelocityGhostFluid kernel (bnd=1).
 pub fn kn_correct_velocity_ghost_fluid(vel: &mut VecGrid, flags: &FlagGrid, pressure: &RealGrid, phi: &RealGrid, gf_clamp: Real, curv: Option<&RealGrid>, surf_tens: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     let (x, y, z) = (flags.get_stride_x(), flags.get_stride_y(), flags.get_stride_z());
@@ -184,7 +172,6 @@ pub fn kn_correct_velocity_ghost_fluid(vel: &mut VecGrid, flags: &FlagGrid, pres
     }
 }
 
-/// Upstream knReplaceClampedGhostFluidVels kernel (bnd=1).
 pub fn kn_replace_clamped_ghost_fluid_vels(vel: &mut VecGrid, flags: &FlagGrid, phi: &RealGrid, gf_clamp: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     let (x, y, z) = (flags.get_stride_x(), flags.get_stride_y(), flags.get_stride_z());
@@ -219,12 +206,10 @@ pub fn kn_replace_clamped_ghost_fluid_vels(vel: &mut VecGrid, flags: &FlagGrid, 
     }
 }
 
-/// Upstream CountEmptyCells kernel.
 pub fn count_empty_cells(flags: &FlagGrid) -> i32 {
     flags.data().iter().filter(|v| **v & crate::grid::cell_type::TYPE_EMPTY != 0).count() as i32
 }
 
-/// Upstream fixPressure(fixPidx, value, rhs, A0, Ai, Aj, Ak).
 pub fn fix_pressure(fix_idx: i64, value: Real, rhs: &mut RealGrid, a0: &mut RealGrid, ai: &mut RealGrid, aj: &mut RealGrid, ak: &mut RealGrid) {
     let (x, y, z) = (ai.get_stride_x(), aj.get_stride_y(), ak.get_stride_z());
     rhs.data_mut()[(fix_idx + x) as usize] -= ai.data()[fix_idx as usize] * value;
@@ -245,7 +230,6 @@ pub fn fix_pressure(fix_idx: i64, value: Real, rhs: &mut RealGrid, a0: &mut Real
     if rhs.is_3d() { ak.data_mut()[(fix_idx - z) as usize] = 0.0; }
 }
 
-/// Upstream computePressureRhs.
 pub fn compute_pressure_rhs(rhs: &mut RealGrid, vel: &VecGrid, flags: &FlagGrid, phi: Option<&RealGrid>, per_cell_corr: Option<&RealGrid>, fractions: Option<&VecGrid>, obvel: Option<&VecGrid>, gf_clamp: Real, curv: Option<&RealGrid>, surf_tens: Real, enforce_compatibility: bool) {
     let (cnt, sum) = make_rhs(flags, rhs, vel, per_cell_corr, fractions, obvel, phi, curv, surf_tens, gf_clamp);
     if enforce_compatibility && cnt != 0 {
@@ -253,7 +237,6 @@ pub fn compute_pressure_rhs(rhs: &mut RealGrid, vel: &VecGrid, flags: &FlagGrid,
     }
 }
 
-/// Upstream solvePressureSystem (mg_static: caller-owned MG cache for PcMGStatic).
 pub fn solve_pressure_system(rhs: &mut RealGrid, vel: &VecGrid, pressure: &mut RealGrid, flags: &FlagGrid, opts: &PressureOpts, phi: Option<&RealGrid>, fractions: Option<&VecGrid>, mg_static: &mut Option<Box<dyn MgPrecondition>>) -> Result<(), Error> {
     let size = pressure.get_size();
     let mk = || RealGrid::new(size, pressure.is_3d());
@@ -325,7 +308,6 @@ pub fn solve_pressure_system(rhs: &mut RealGrid, vel: &VecGrid, pressure: &mut R
     Ok(())
 }
 
-/// Upstream correctVelocity.
 pub fn correct_velocity(vel: &mut VecGrid, pressure: &RealGrid, flags: &FlagGrid, phi: Option<&RealGrid>, gf_clamp: Real, curv: Option<&RealGrid>, surf_tens: Real) {
     kn_correct_velocity(flags, vel, pressure);
     if let Some(phi_g) = phi {
@@ -334,7 +316,6 @@ pub fn correct_velocity(vel: &mut VecGrid, pressure: &RealGrid, flags: &FlagGrid
     }
 }
 
-/// Upstream solvePressure (full projection).
 pub fn solve_pressure(vel: &mut VecGrid, pressure: &mut RealGrid, flags: &FlagGrid, opts: &PressureOpts, phi: Option<&RealGrid>, per_cell_corr: Option<&RealGrid>, fractions: Option<&VecGrid>, obvel: Option<&VecGrid>, curv: Option<&RealGrid>, ret_rhs: Option<&mut RealGrid>, mg_static: &mut Option<Box<dyn MgPrecondition>>) -> Result<(), Error> {
     let mut rhs = RealGrid::new(vel.get_size(), vel.is_3d());
     compute_pressure_rhs(&mut rhs, vel, flags, phi, per_cell_corr, fractions, obvel, opts.gf_clamp, curv, opts.surf_tens, opts.enforce_compatibility);

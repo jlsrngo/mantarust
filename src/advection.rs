@@ -1,10 +1,3 @@
-//! Port of upstream source/plugin/advection.cpp.
-//! Deviations: dt explicit (upstream reads solver dt); typed entry
-//! points advect_semi_lagrange (Real/Vec3 grids) and
-//! advect_semi_lagrange_mac replace the type-switching PYTHON wrapper.
-//! SemiLagrangeMAC orderTrace=2 reads `src` (not vel) for its midpoint
-//! lookups upstream — kept faithful. Flat out-of-range flag reads in
-//! clamp helpers (UB upstream) read as "no flag" here.
 
 use crate::general::{clamp as scalar_clamp, Error};
 use crate::grid::{cell_type::*, FlagGrid, Grid, GridCellType, RealGrid, VecGrid};
@@ -12,12 +5,10 @@ use crate::interpol::CubicCell;
 use crate::kernel;
 use crate::vectorbase::{Real, Vec3, Vec3i};
 
-/// Values supporting MacCormack correction arithmetic.
 pub trait MacVal: Clone + Default + std::ops::Add<Output = Self> + std::ops::Sub<Output = Self> + std::ops::Mul<Real, Output = Self> {}
 impl MacVal for Real {}
 impl MacVal for Vec3 {}
 
-/// Upstream SemiLagrange kernel (bnd=1).
 pub fn semi_lagrange<T: CubicCell + Clone>(vel: &VecGrid, dst: &mut Grid<T>, src: &Grid<T>, dt: Real, order_space: i32, order_trace: i32) -> Result<(), Error> {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -36,7 +27,6 @@ pub fn semi_lagrange<T: CubicCell + Clone>(vel: &VecGrid, dst: &mut Grid<T>, src
     Ok(())
 }
 
-/// Upstream SemiLagrangeMAC kernel (bnd=1).
 pub fn semi_lagrange_mac(vel: &VecGrid, dst: &mut VecGrid, src: &VecGrid, dt: Real, order_space: i32, order_trace: i32) -> Result<(), Error> {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -68,7 +58,6 @@ pub fn semi_lagrange_mac(vel: &VecGrid, dst: &mut VecGrid, src: &VecGrid, dt: Re
     Ok(())
 }
 
-/// Upstream MacCormackCorrect kernel (flat).
 pub fn maccormack_correct<T: MacVal>(flags: &FlagGrid, dst: &mut Grid<T>, old: &Grid<T>, fwd: &Grid<T>, bwd: &Grid<T>, strength: Real) {
     for idx in 0..dst.len() {
         let mut v = fwd.data()[idx].clone();
@@ -79,7 +68,6 @@ pub fn maccormack_correct<T: MacVal>(flags: &FlagGrid, dst: &mut Grid<T>, old: &
     }
 }
 
-/// Upstream MacCormackCorrectMAC kernel.
 pub fn maccormack_correct_mac(flags: &FlagGrid, dst: &mut VecGrid, old: &VecGrid, fwd: &VecGrid, bwd: &VecGrid, strength: Real, is_mac: bool) {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -99,7 +87,6 @@ pub fn maccormack_correct_mac(flags: &FlagGrid, dst: &mut VecGrid, old: &VecGrid
     }
 }
 
-/// Min/max-clampable cell values (upstream getMinMax/cmpMinMax helpers).
 pub trait ClampVal: Clone {
     fn init_minmax() -> (Self, Self);
     fn update_minmax(&mut self, maxv: &mut Self, val: &Self);
@@ -136,7 +123,6 @@ fn orig_get<T: Clone + Default>(orig: &Grid<T>, i: i32, j: i32, k: i32) -> T {
     else { orig.data()[idx as usize].clone() }
 }
 
-/// Upstream doClampComponent (grid_upper = size-1, as upstream passes).
 pub fn do_clamp_component<T: ClampVal + Default>(grid_upper: Vec3i, flags: &FlagGrid, dst: T, orig: &Grid<T>, fwd: T, pos: Vec3, vel: Vec3, clamp_mode: i32) -> T {
     let (mut minv, mut maxv) = T::init_minmax();
     let mut have_fl = false;
@@ -180,7 +166,6 @@ pub fn do_clamp_component<T: ClampVal + Default>(grid_upper: Vec3i, flags: &Flag
     }
 }
 
-/// Upstream doClampComponentMAC<c> (component c).
 pub fn do_clamp_component_mac(c: usize, flags: &FlagGrid, grid_upper: Vec3i, dst: Real, orig: &VecGrid, fwd: Real, pos: Vec3, vel: Vec3, clamp_mode: i32) -> Real {
     let (mut minv, mut maxv) = (f32::MAX, -f32::MAX);
     let mut positions = [Vec3i::ZERO, Vec3i::ZERO];
@@ -224,7 +209,6 @@ pub fn do_clamp_component_mac(c: usize, flags: &FlagGrid, grid_upper: Vec3i, dst
     }
 }
 
-/// Upstream MacCormackClamp kernel (bnd=1).
 pub fn maccormack_clamp<T: ClampVal + Default>(flags: &FlagGrid, vel: &VecGrid, dst: &mut Grid<T>, orig: &Grid<T>, fwd: &Grid<T>, dt: Real, clamp_mode: i32) {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     let grid_upper = flags.get_size() - Vec3i::splat(1);
@@ -250,7 +234,6 @@ pub fn maccormack_clamp<T: ClampVal + Default>(flags: &FlagGrid, vel: &VecGrid, 
     }
 }
 
-/// Upstream MacCormackClampMAC kernel (bnd=1).
 pub fn maccormack_clamp_mac(flags: &FlagGrid, vel: &VecGrid, dst: &mut VecGrid, orig: &VecGrid, fwd: &VecGrid, dt: Real, clamp_mode: i32) {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     let grid_upper = flags.get_size() - Vec3i::splat(1);
@@ -267,7 +250,6 @@ pub fn maccormack_clamp_mac(flags: &FlagGrid, vel: &VecGrid, dst: &mut VecGrid, 
     }
 }
 
-/// Upstream getBulkVel.
 pub fn get_bulk_vel(flags: &FlagGrid, vel: &VecGrid, i: i32, j: i32, k: i32) -> Vec3 {
     let mut avg = Vec3::ZERO;
     let mut count = 0i32;
@@ -286,7 +268,6 @@ pub fn get_bulk_vel(flags: &FlagGrid, vel: &VecGrid, i: i32, j: i32, k: i32) -> 
     if count > 0 { avg / count as Real } else { avg }
 }
 
-/// Upstream extrapolateVelConvectiveBC kernel.
 pub fn extrapolate_vel_convective_bc(flags: &FlagGrid, vel: &VecGrid, vel_dst: &mut VecGrid, vel_prev: &VecGrid, time_step: Real) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -328,7 +309,6 @@ pub fn extrapolate_vel_convective_bc(flags: &FlagGrid, vel: &VecGrid, vel_dst: &
     }
 }
 
-/// Upstream applyOutflowBC(flags, vel, velPrev, timeStep).
 pub fn apply_outflow_bc(flags: &FlagGrid, vel: &mut VecGrid, vel_prev: &VecGrid, time_step: Real) {
     let mut vel_dst = VecGrid::mac_new(vel.get_size(), vel.is_3d());
     extrapolate_vel_convective_bc(flags, vel, &mut vel_dst, vel_prev, (1.0f32).max(time_step * 4.0));
@@ -341,7 +321,6 @@ pub fn apply_outflow_bc(flags: &FlagGrid, vel: &mut VecGrid, vel_prev: &VecGrid,
     }
 }
 
-/// Upstream resetPhiInObs kernel.
 pub fn reset_phi_in_obs(flags: &FlagGrid, sdf: &mut RealGrid) {
     let (sx, sy, sz, is3) = (sdf.get_size_x(), sdf.get_size_y(), sdf.get_size_z(), sdf.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -351,7 +330,6 @@ pub fn reset_phi_in_obs(flags: &FlagGrid, sdf: &mut RealGrid) {
     }
 }
 
-/// Upstream fnAdvectSemiLagrange for Real/Vec3 grids (dt explicit).
 pub fn advect_semi_lagrange<T: CubicCell + MacVal + ClampVal + Default + GridCellType>(flags: &FlagGrid, vel: &VecGrid, grid: &mut Grid<T>, order: i32, strength: Real, order_space: i32, clamp_mode: i32, order_trace: i32, dt: Real) -> Result<(), Error> {
     if order != 1 && order != 2 {
         return Err(Error::new("AdvectSemiLagrange: Only order 1 (regular SL) and 2 (MacCormack) supported"));
@@ -372,7 +350,6 @@ pub fn advect_semi_lagrange<T: CubicCell + MacVal + ClampVal + Default + GridCel
     Ok(())
 }
 
-/// Upstream fnAdvectSemiLagrange<MACGrid> specialization (dt explicit).
 pub fn advect_semi_lagrange_mac(flags: &FlagGrid, vel: &VecGrid, grid: &mut VecGrid, order: i32, strength: Real, order_space: i32, clamp_mode: i32, order_trace: i32, dt: Real) -> Result<(), Error> {
     if order != 1 && order != 2 {
         return Err(Error::new("AdvectSemiLagrange: Only order 1 (regular SL) and 2 (MacCormack) supported"));
@@ -437,7 +414,6 @@ mod tests {
         let mut mac2 = const_vel(size, Vec3::new(3.0, 4.0, 5.0));
         advect_semi_lagrange_mac(&flags, &vel, &mut mac2, 2, 1.0, 1, 1, 1, 0.25).unwrap();
         assert!((mac2[(4, 4, 4)].y - 4.0).abs() < 1e-5);
-        // outflow BC fills outflow cells from fluid neighbors
         let mut flags2 = FlagGrid::flag_new(size, true);
         flags2.set_const(TYPE_FLUID);
         for k in 0..9 { for j in 0..9 { flags2.set(8, j, k, TYPE_OUTFLOW); } }

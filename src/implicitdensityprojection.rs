@@ -1,8 +1,3 @@
-//! Port of upstream source/plugin/implicitdensityprojection.cpp.
-//! Deviations: std::random_shuffle in resampeOverfullCells replaced by
-//! a thread_local RandomStream(1) Fisher-Yates (upstream shuffle is
-//! libc-rand dependent); mapQuadratic arg of mapMACToPartPositions is
-//! unused upstream and dropped.
 
 use crate::grid::{cell_type::*, FlagGrid, Grid, RealGrid, VecGrid};
 use crate::kernel;
@@ -27,7 +22,6 @@ fn kn_clear_fluid_flags(flags: &mut FlagGrid) {
     }
 }
 
-/// Upstream markFluidAndBoundaryCells.
 pub fn mark_fluid_and_boundary_cells(particles: &BasicParticleSystem, flags: &mut FlagGrid, delta_x: &mut VecGrid, phi_obs: &RealGrid, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     kn_clear_fluid_flags(flags);
     delta_x.clear();
@@ -65,9 +59,6 @@ pub fn mark_fluid_and_boundary_cells(particles: &BasicParticleSystem, flags: &mu
     }
 }
 
-/// Upstream knComputeDensity kernel (Real instantiation, bnd=0).
-/// Faithful bug: face/edge/vertex neighbor classification uses the cell
-/// index k instead of the loop variable n (upstream precedence kept).
 pub fn kn_compute_density(density: &mut RealGrid, flags_tmp: &FlagGrid, flags: &mut FlagGrid, delta_x: &VecGrid, dt: Real, mass: Real, no_density_clamping: bool) {
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -116,7 +107,6 @@ pub fn kn_compute_density(density: &mut RealGrid, flags_tmp: &FlagGrid, flags: &
     }
 }
 
-/// Upstream mapMassRealHelper<Real>.
 pub fn map_mass_real_helper(flags: &mut FlagGrid, density: &mut RealGrid, parts: &BasicParticleSystem, source: &ParticleDataImpl<Real>, delta_x: &mut VecGrid, phi_obs: &RealGrid, dt: Real, particle_mass: Real, no_density_clamping: bool) {
     mark_fluid_and_boundary_cells(parts, flags, delta_x, phi_obs, None, 0);
     let mut tmp = RealGrid::new(flags.get_size(), flags.is_3d());
@@ -129,12 +119,10 @@ pub fn map_mass_real_helper(flags: &mut FlagGrid, density: &mut RealGrid, parts:
     kn_compute_density(density, &flags_tmp, flags, delta_x, dt, particle_mass, no_density_clamping);
 }
 
-/// Upstream mapMassToGrid.
 pub fn map_mass_to_grid(flags: &mut FlagGrid, density: &mut RealGrid, parts: &BasicParticleSystem, source: &ParticleDataImpl<Real>, delta_x: &mut VecGrid, phi_obs: &RealGrid, dt: Real, particle_mass: Real, no_density_clamping: bool) {
     map_mass_real_helper(flags, density, parts, source, delta_x, phi_obs, dt, particle_mass, no_density_clamping);
 }
 
-/// Upstream knRemoveEmptyLambdas kernel (bnd=1).
 pub fn kn_remove_empty_lambdas(flags: &FlagGrid, lambda: &mut RealGrid) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -144,7 +132,6 @@ pub fn kn_remove_empty_lambdas(flags: &FlagGrid, lambda: &mut RealGrid) {
     }
 }
 
-/// Upstream knComputeDeltaX kernel.
 pub fn kn_compute_delta_x(flags: &FlagGrid, delta_x: &mut VecGrid, lambda: &RealGrid) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -165,7 +152,6 @@ pub fn kn_compute_delta_x(flags: &FlagGrid, delta_x: &mut VecGrid, lambda: &Real
     }
 }
 
-/// Upstream computeDeltaX.
 pub fn compute_delta_x(delta_x: &mut VecGrid, lambda: &mut RealGrid, flags: &FlagGrid) {
     kn_remove_empty_lambdas(flags, lambda);
     kn_compute_delta_x(flags, delta_x, lambda);
@@ -180,7 +166,6 @@ fn clamp_vec3_componentwise(v: &mut Vec3, min: Vec3, max: Vec3) {
     if v.z < min.z { v.z = min.z; }
 }
 
-/// Upstream knMapLinearMACGridToVec3_Position kernel (pts).
 pub fn kn_map_linear_mac_grid_to_vec3_position(parts: &mut BasicParticleSystem, _flags: &FlagGrid, delta_x: &VecGrid, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, min: Vec3, max: Vec3, dt: Real) {
     for idx in 0..parts.size() as usize {
         if !parts.is_active(idx as i64) { continue; }
@@ -192,7 +177,6 @@ pub fn kn_map_linear_mac_grid_to_vec3_position(parts: &mut BasicParticleSystem, 
     }
 }
 
-/// Upstream mapMACToPartPositions.
 pub fn map_mac_to_part_positions(flags: &FlagGrid, delta_x: &VecGrid, parts: &mut BasicParticleSystem, dt: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let (sx, sy, sz) = (flags.get_size_x() as Real, flags.get_size_y() as Real, flags.get_size_z() as Real);
     let (min, max) = if flags.is_3d() {
@@ -211,7 +195,6 @@ fn shuffle_with_rand(v: &mut [i32], rand: &mut RandomStream) {
     }
 }
 
-/// Upstream resampeOverfullCells (spelling as upstream).
 pub fn resampe_overfull_cells(vel: &VecGrid, density: &mut RealGrid, index: &Grid<i32>, index_sys: &ParticleIndexSystem, part: &mut BasicParticleSystem, p_vel: &mut ParticleDataImpl<Vec3>, dt: Real) {
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -288,7 +271,6 @@ pub fn resampe_overfull_cells(vel: &VecGrid, density: &mut RealGrid, index: &Gri
     }
 }
 
-/// Upstream copyFlagsToFlags.
 pub fn copy_flags_to_flags(source: &FlagGrid, target: &mut FlagGrid) {
     let (sx, sy, sz, is3) = (target.get_size_x(), target.get_size_y(), target.get_size_z(), target.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -353,11 +335,9 @@ mod tests {
         let mut density = RealGrid::new(size, true);
         map_mass_to_grid(&mut flags, &mut density, &parts, &source, &mut delta_x, &phi_obs, 0.1, 2.0, false);
         assert!((density[(4, 4, 4)] + 5.0).abs() < 1e-5, "{}", density[(4, 4, 4)]);
-        // (5,4,4) has empty neighbors at x=6 -> surface reset to 0
         assert!((density[(5, 4, 4)] + 5.0).abs() < 1e-5, "{}", density[(5, 4, 4)]);
         assert_eq!(density[(0, 0, 0)], 0.0);
         assert!(flags.is_fluid(4, 4, 4));
-        // no clamping variant
         let mut flags = border_obstacle_flags(size, TYPE_FLUID);
         let mut density = RealGrid::new(size, true);
         let mut delta_x = VecGrid::mac_new(size, true);
@@ -376,7 +356,6 @@ mod tests {
         let mut delta_x = VecGrid::mac_new(size, true);
         let mut density = RealGrid::new(size, true);
         map_mass_to_grid(&mut flags, &mut density, &parts, &source, &mut delta_x, &phi_obs, 0.1, 0.125, false);
-        // surface cell: density reset to 0 and flag cleared (after edge-neighbor compensation with upstream k-index bug)
         assert_eq!(density[(4, 4, 4)], 0.0);
         assert!(flags.is_empty_cell(4, 4, 4) && !flags.is_fluid(4, 4, 4));
     }
@@ -398,7 +377,6 @@ mod tests {
         assert_eq!(delta_x[(5, 4, 4)].x, 5.0);
         assert_eq!(delta_x[(4, 4, 4)].y, -4.0);
         assert_eq!(delta_x[(0, 4, 4)], Vec3::new(7.0, 7.0, 7.0));
-        // map positions with clamping
         let mut dx = VecGrid::mac_new(size, true);
         dx.set_const(Vec3::new(1.0, 0.0, 0.0));
         let mut parts = BasicParticleSystem::basic_new();
@@ -438,7 +416,6 @@ mod tests {
         assert_eq!(density[(2, 2, 2)], -2.0);
         assert_eq!(density[(6, 6, 6)], 2.0);
         assert_eq!(density[(0, 0, 0)], 0.0);
-        // copyFlagsToFlags
         let mut src = FlagGrid::flag_new(size, true);
         src.set_const(TYPE_FLUID);
         src.set(1, 2, 3, TYPE_OBSTACLE);

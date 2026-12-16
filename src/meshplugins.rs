@@ -1,8 +1,3 @@
-//! Port of upstream source/plugin/meshplugins.cpp.
-//! Deviations: dt explicit in smoothMesh; cout stats -> debMsg;
-//! subdivision tri-flag copy for triB is guarded by haveB (upstream
-//! dereferences tris(-1) for boundary edges: UB; identical on closed
-//! meshes where haveB always holds).
 
 use crate::edgecollapse::{collapse_edge, modified_butterfly_subdivision};
 use crate::mesh::{Corner, Mesh, Node, Triangle, NF_KILLME};
@@ -21,7 +16,6 @@ impl PartialOrd for QueueItem {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
 }
 
-/// Upstream smoothMesh (dt explicit).
 pub fn smooth_mesh(mesh: &mut Mesh, strength: Real, steps: i32, min_length: Real, dt: Real) {
     let str_ = (dt * strength).min(1.0);
     let _ = mesh.rebuild_quick_check();
@@ -63,7 +57,6 @@ pub fn smooth_mesh(mesh: &mut Mesh, strength: Real, steps: i32, min_length: Real
         }
     }
     let (new_volume, new_cm) = mesh.compute_center_of_mass();
-    // upstream WIN32 branch: pow(abs(orig/new), 1/3)
     let beta = (orig_volume / new_volume).abs().powf(1.0 / 3.0);
     for n in 0..num_nodes {
         if !mesh.is_node_fixed(n) {
@@ -72,7 +65,6 @@ pub fn smooth_mesh(mesh: &mut Mesh, strength: Real, steps: i32, min_length: Real
     }
 }
 
-/// Upstream subdivideMesh.
 pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_length: Real, cut_tubes: bool) {
     let mut edge_subdivs = 0i32;
     let mut edge_colls_angle = 0i32;
@@ -83,7 +75,6 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
     let mut tainted_tris: BTreeMap<i32, bool> = BTreeMap::new();
     let mut pq: BinaryHeap<QueueItem> = BinaryHeap::new();
 
-    // kill-marked edges
     for t in 0..mesh.num_tris() {
         if tainted_tris.contains_key(&t) { continue; }
         let mut k = [false; 3];
@@ -105,7 +96,6 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
         }
     }
 
-    // small-angle collapsing
     if min_angle > 0.0 {
         for t in 0..mesh.num_tris() {
             if tainted_tris.contains_key(&t) { continue; }
@@ -130,7 +120,6 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
         }
     }
 
-    // edge subdivision
     let max_length2 = max_length * max_length;
     for t in 0..mesh.num_tris() {
         let (e0, e1, e2) = (mesh.get_edge(t, 0), mesh.get_edge(t, 1), mesh.get_edge(t, 2));
@@ -286,7 +275,6 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
         }
     }
 
-    // short-edge collapsing
     if min_length > 0.0 {
         let min_length2 = min_length * min_length;
         for t in 0..mesh.num_tris() {
@@ -314,7 +302,6 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
     crate::deb_msg!(1, "Surface subdivision finished with {} surface nodes and {} surface triangles, edgeSubdivs: {}, edgeCollapses: {} + {} + {}", mesh.num_nodes(), mesh.num_tris(), edge_subdivs, edge_colls_len, edge_colls_angle, edge_kill);
 }
 
-/// Upstream killSmallComponents.
 pub fn kill_small_components(mesh: &mut Mesh, elements: i32) {
     let num = mesh.num_tris();
     let mut comp = vec![0i32; num as usize];
@@ -399,7 +386,6 @@ mod tests {
         let mut m = fan_mesh();
         for n in 1..5 { m.nodes[n as usize].flags |= NF_FIXED; }
         let (orig_vol, orig_cm) = m.compute_center_of_mass();
-        // expected post-smoothing-step center position (hand computed)
         let len = (0.51f32).sqrt();
         let temp_z = 0.1 + (-0.4 / len) * (0.5 / (4.0 * len));
         let mut expect_mesh = fan_mesh();
@@ -429,9 +415,6 @@ mod tests {
         assert_eq!(m.num_nodes(), n0);
         assert_eq!(m.num_tris(), t0);
         assert!(((v1 - v0) / v0).abs() < 1e-4, "{} vs {}", v0, v1);
-        // note: generated sphere mesh contains isolated nodes; upstream
-        // smoothMesh zeroes unvisited nodes (temp default) — kept faithful,
-        // hence no per-node radius assertion here.
         let _ = radii0;
         assert!(m.nodes.iter().all(|n| n.pos.is_valid()));
     }

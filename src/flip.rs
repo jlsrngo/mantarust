@@ -1,7 +1,3 @@
-//! Port of upstream source/plugin/flip.cpp (FLIP helpers).
-//! Randomness uses a fresh RandomStream(9832) per call (upstream local
-//! stream, same seeding behavior). Template helpers are concrete
-//! Real/Vec3 versions. phi levelset grids are RealGrid here.
 
 use crate::grid::{cell_type::*, FlagGrid, Grid, RealGrid, VecGrid};
 use crate::kernel;
@@ -14,7 +10,6 @@ use crate::vectorbase::{norm, norm_square, normalize, Real, Vec3, Vec3i, VECTOR_
 
 fn trunc3(p: Vec3) -> Vec3i { Vec3i::new(p.x as i32, p.y as i32, p.z as i32) }
 
-/// Upstream sampleFlagsWithParticles.
 pub fn sample_flags_with_particles(flags: &FlagGrid, parts: &mut BasicParticleSystem, discretization: i32, randomness: Real) {
     let is3 = flags.is_3d();
     let jlen = randomness / discretization as Real;
@@ -38,7 +33,6 @@ pub fn sample_flags_with_particles(flags: &FlagGrid, parts: &mut BasicParticleSy
     parts.insert_buffered_particles();
 }
 
-/// Upstream sampleLevelsetWithParticles.
 pub fn sample_levelset_with_particles(phi: &RealGrid, flags: &FlagGrid, parts: &mut BasicParticleSystem, discretization: i32, randomness: Real, reset: bool, refill_empty: bool, particle_flag: i32) {
     let is3 = phi.is_3d();
     let jlen = randomness / discretization as Real;
@@ -70,7 +64,6 @@ pub fn sample_levelset_with_particles(phi: &RealGrid, flags: &FlagGrid, parts: &
     parts.insert_buffered_particles();
 }
 
-/// Upstream sampleShapeWithParticles.
 pub fn sample_shape_with_particles(shape: &dyn Shape, flags: &FlagGrid, parts: &mut BasicParticleSystem, discretization: i32, randomness: Real, reset: bool, refill_empty: bool, exclude: Option<&RealGrid>) {
     let is3 = flags.is_3d();
     let jlen = randomness / discretization as Real;
@@ -132,7 +125,6 @@ fn kn_set_nb_obstacle(nflags: &mut FlagGrid, flags: &FlagGrid, phi_obs: &RealGri
     }
 }
 
-/// Upstream markFluidCells.
 pub fn mark_fluid_cells(parts: &BasicParticleSystem, flags: &mut FlagGrid, phi_obs: Option<&RealGrid>, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     kn_clear_fluid_flags(flags);
     for idx in 0..parts.size() {
@@ -151,7 +143,6 @@ pub fn mark_fluid_cells(parts: &BasicParticleSystem, flags: &mut FlagGrid, phi_o
     }
 }
 
-/// Upstream testInitGridWithPos (testing helper).
 pub fn test_init_grid_with_pos(grid: &mut RealGrid) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -159,12 +150,10 @@ pub fn test_init_grid_with_pos(grid: &mut RealGrid) {
     }
 }
 
-/// Upstream calculateRadiusFactor.
 pub fn calculate_radius_factor(grid: &RealGrid, factor: Real) -> Real {
     (if grid.is_3d() { (3.0f32).sqrt() } else { (2.0f32).sqrt() }) * (factor + 0.01)
 }
 
-/// Upstream adjustNumber.
 pub fn adjust_number(parts: &mut BasicParticleSystem, vel: &VecGrid, flags: &FlagGrid, min_particles: i32, max_particles: i32, phi: &RealGrid, radius_factor: Real, narrow_band: Real, exclude: Option<&RealGrid>) {
     let surface_ls = -calculate_radius_factor(phi, radius_factor);
     let mut tmp = Grid::<i32>::new(vel.get_size(), vel.is_3d());
@@ -204,7 +193,6 @@ pub fn adjust_number(parts: &mut BasicParticleSystem, vel: &VecGrid, flags: &Fla
     parts.insert_buffered_particles();
 }
 
-/// Upstream debugIntToReal.
 pub fn debug_int_to_real(source: &Grid<i32>, dest: &mut RealGrid, factor: Real) {
     let (sx, sy, sz, is3) = (source.get_size_x(), source.get_size_y(), source.get_size_z(), source.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -212,7 +200,6 @@ pub fn debug_int_to_real(source: &Grid<i32>, dest: &mut RealGrid, factor: Real) 
     }
 }
 
-/// Upstream gridParticleIndex.
 pub fn grid_particle_index(parts: &BasicParticleSystem, index_sys: &mut ParticleIndexSystem, flags: &FlagGrid, index: &mut Grid<i32>, counter_in: Option<&mut Grid<i32>>) {
     let _ = flags;
     let mut owned_counter = Grid::<i32>::new(index.get_size(), index.is_3d());
@@ -257,7 +244,6 @@ fn neighbor_range(index: &Grid<i32>, index_sys_size: i64, xj: i32, yj: i32, zj: 
     (start, end)
 }
 
-/// Upstream ComputeUnionLevelsetPindex kernel.
 pub fn compute_union_levelset_pindex(index: &Grid<i32>, parts: &BasicParticleSystem, index_sys: &ParticleIndexSystem, phi: &mut RealGrid, radius: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     let r = radius as i32 + 1;
@@ -283,14 +269,12 @@ pub fn compute_union_levelset_pindex(index: &Grid<i32>, parts: &BasicParticleSys
     }
 }
 
-/// Upstream unionParticleLevelset.
 pub fn union_particle_levelset(parts: &BasicParticleSystem, index_sys: &ParticleIndexSystem, _flags: &FlagGrid, index: &Grid<i32>, phi: &mut RealGrid, radius_factor: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let radius = 0.5 * calculate_radius_factor(phi, radius_factor);
     compute_union_levelset_pindex(index, parts, index_sys, phi, radius, ptype, exclude);
     phi.set_bound(0.5, 0);
 }
 
-/// Upstream ComputeAveragedLevelsetWeight kernel.
 pub fn compute_averaged_levelset_weight(parts: &BasicParticleSystem, index: &Grid<i32>, index_sys: &ParticleIndexSystem, phi: &mut RealGrid, radius: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32, save_pacc: Option<&mut VecGrid>, save_racc: Option<&mut RealGrid>) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     let sradius_inv = 1.0 / (4.0 * radius * radius);
@@ -332,7 +316,6 @@ pub fn compute_averaged_levelset_weight(parts: &BasicParticleSystem, index: &Gri
     }
 }
 
-/// Upstream knSmoothGrid kernel (bnd=1).
 pub fn kn_smooth_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T>>(me: &Grid<T>, tmp: &mut Grid<T>, factor: Real) {
     let (sx, sy, sz, is3) = (me.get_size_x(), me.get_size_y(), me.get_size_z(), me.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -345,7 +328,6 @@ pub fn kn_smooth_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops:
     }
 }
 
-/// Upstream knSmoothGridNeg kernel (bnd=1).
 pub fn kn_smooth_grid_neg<T: Clone + Default + PartialOrd + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T>>(me: &Grid<T>, tmp: &mut Grid<T>, factor: Real) {
     let (sx, sy, sz, is3) = (me.get_size_x(), me.get_size_y(), me.get_size_z(), me.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -379,7 +361,6 @@ fn smooth_levelset(phi: &mut RealGrid, smoothen: i32, smoothen_neg: i32) {
     }
 }
 
-/// Upstream averagedParticleLevelset (Zhu & Bridson).
 pub fn averaged_particle_levelset(parts: &BasicParticleSystem, index_sys: &ParticleIndexSystem, _flags: &FlagGrid, index: &Grid<i32>, phi: &mut RealGrid, radius_factor: Real, smoothen: i32, smoothen_neg: i32, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let radius = 0.5 * calculate_radius_factor(phi, radius_factor);
     compute_averaged_levelset_weight(parts, index, index_sys, phi, radius, ptype, exclude, None, None);
@@ -387,7 +368,6 @@ pub fn averaged_particle_levelset(parts: &BasicParticleSystem, index_sys: &Parti
     phi.set_bound(0.5, 0);
 }
 
-/// Upstream correctLevelset kernel (bnd=1, Solenthaler et al. improvement).
 pub fn correct_levelset(phi: &mut RealGrid, pacc: &VecGrid, racc: &RealGrid, radius: Real, t_low: Real, t_high: Real) {
     let (sx, sy, sz) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, phi.is_3d(), 1) {
@@ -416,7 +396,6 @@ pub fn correct_levelset(phi: &mut RealGrid, pacc: &VecGrid, racc: &RealGrid, rad
     }
 }
 
-/// Upstream improvedParticleLevelset (Solenthaler et al.).
 pub fn improved_particle_levelset(parts: &BasicParticleSystem, index_sys: &ParticleIndexSystem, flags: &FlagGrid, index: &Grid<i32>, phi: &mut RealGrid, radius_factor: Real, smoothen: i32, smoothen_neg: i32, t_low: Real, t_high: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let size = flags.get_size();
     let mut save_pacc = VecGrid::new(size, flags.is_3d());
@@ -428,7 +407,6 @@ pub fn improved_particle_levelset(parts: &BasicParticleSystem, index_sys: &Parti
     phi.set_bound(0.5, 0);
 }
 
-/// Upstream knPushOutofObs kernel.
 pub fn kn_push_outof_obs(parts: &mut BasicParticleSystem, flags: &FlagGrid, phi_obs: &RealGrid, shift: Real, thresh: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     for idx in 0..parts.size() {
         if !parts.is_active(idx) { continue; }
@@ -444,12 +422,10 @@ pub fn kn_push_outof_obs(parts: &mut BasicParticleSystem, flags: &FlagGrid, phi_
         }
     }
 }
-/// Upstream pushOutofObs wrapper.
 pub fn push_outof_obs(parts: &mut BasicParticleSystem, flags: &FlagGrid, phi_obs: &RealGrid, shift: Real, thresh: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     kn_push_outof_obs(parts, flags, phi_obs, shift, thresh, ptype, exclude);
 }
 
-/// Upstream knSafeDivReal kernel (Real target).
 pub fn kn_safe_div_real(me: &mut RealGrid, other: &RealGrid, cutoff: Real) {
     for idx in 0..me.len() {
         if other.data()[idx] < cutoff {
@@ -461,7 +437,6 @@ pub fn kn_safe_div_real(me: &mut RealGrid, other: &RealGrid, cutoff: Real) {
         }
     }
 }
-/// Upstream knSafeDivReal kernel (Vec3 target, splat divisor).
 pub fn kn_safe_div_real_vec3(me: &mut VecGrid, other: &RealGrid, cutoff: Real) {
     for idx in 0..me.len() {
         if other.data()[idx] < cutoff {
@@ -482,7 +457,6 @@ fn safe_divide_vec3(v: Vec3, d: Vec3) -> Vec3 {
     )
 }
 
-/// Upstream mapPartsToMAC.
 pub fn map_parts_to_mac(flags: &FlagGrid, vel: &mut VecGrid, vel_old: &mut VecGrid, parts: &BasicParticleSystem, part_vel: &ParticleDataImpl<Vec3>, weight_in: Option<&mut VecGrid>, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let _ = flags;
     let mut owned_weight = VecGrid::new(vel.get_size(), vel.is_3d());
@@ -508,7 +482,6 @@ pub fn map_parts_to_mac(flags: &FlagGrid, vel: &mut VecGrid, vel_old: &mut VecGr
     let _ = vel_old.copy_from(vel, true);
 }
 
-/// Upstream mapPartsToGrid / mapPartsToGridVec3.
 pub fn map_parts_to_grid(flags: &FlagGrid, target: &mut RealGrid, parts: &BasicParticleSystem, source: &ParticleDataImpl<Real>) {
     let _ = flags;
     let mut tmp = RealGrid::new(target.get_size(), target.is_3d());
@@ -534,7 +507,6 @@ pub fn map_parts_to_grid_vec3(flags: &FlagGrid, target: &mut VecGrid, parts: &Ba
     kn_safe_div_real_vec3(target, &tmp, VECTOR_EPSILON);
 }
 
-/// Upstream mapGridToParts / mapGridToPartsVec3.
 pub fn map_grid_to_parts(source: &RealGrid, parts: &BasicParticleSystem, target: &mut ParticleDataImpl<Real>) {
     for idx in 0..parts.size() as usize {
         if !parts.is_active(idx as i64) { continue; }
@@ -548,7 +520,6 @@ pub fn map_grid_to_parts_vec3(source: &VecGrid, parts: &BasicParticleSystem, tar
     }
 }
 
-/// Upstream mapMACToParts (PIC).
 pub fn map_mac_to_parts(_flags: &FlagGrid, vel: &VecGrid, parts: &BasicParticleSystem, part_vel: &mut ParticleDataImpl<Vec3>, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     for idx in 0..parts.size() as usize {
         if !parts.is_active(idx as i64) { continue; }
@@ -557,7 +528,6 @@ pub fn map_mac_to_parts(_flags: &FlagGrid, vel: &VecGrid, parts: &BasicParticleS
     }
 }
 
-/// Upstream flipVelocityUpdate (FLIP delta blend).
 pub fn flip_velocity_update(_flags: &FlagGrid, vel: &VecGrid, vel_old: &VecGrid, parts: &BasicParticleSystem, part_vel: &mut ParticleDataImpl<Vec3>, flip_ratio: Real, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     for idx in 0..parts.size() as usize {
         if !parts.is_active(idx as i64) { continue; }
@@ -569,7 +539,6 @@ pub fn flip_velocity_update(_flags: &FlagGrid, vel: &VecGrid, vel_old: &VecGrid,
     }
 }
 
-/// Upstream knCombineVels kernel.
 pub fn kn_combine_vels(vel: &mut VecGrid, w: &VecGrid, combine_vel: &mut VecGrid, phi: Option<&RealGrid>, narrow_band: Real, thresh: Real) {
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -593,16 +562,13 @@ pub fn kn_combine_vels(vel: &mut VecGrid, w: &VecGrid, combine_vel: &mut VecGrid
         }
     }
 }
-/// Upstream combineGridVel wrapper.
 pub fn combine_grid_vel(vel: &mut VecGrid, weight: &VecGrid, combine_vel: &mut VecGrid, phi: Option<&RealGrid>, narrow_band: Real, thresh: Real) {
     kn_combine_vels(vel, weight, combine_vel, phi, narrow_band, thresh);
 }
 
-/// Upstream getLaplacian (PYTHON helper).
 pub fn get_laplacian(laplacian: &mut RealGrid, grid: &RealGrid) {
     crate::commonkernels::laplace_op(laplacian, grid);
 }
-/// Upstream getCurvature (PYTHON helper).
 pub fn get_curvature(curv: &mut RealGrid, grid: &RealGrid, h: Real) {
     crate::commonkernels::curvature_op(curv, grid, h);
 }
@@ -704,7 +670,6 @@ mod tests {
         let zero = RealGrid::new(size, true);
         kn_safe_div_real(&mut me, &zero, VECTOR_EPSILON);
         assert_eq!(me[(4, 4, 4)], 0.0);
-        // pushOutofObs: linear phi_obs = x-4 through cell centers
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
         let mut phi_obs = RealGrid::new(size, true);
@@ -717,7 +682,6 @@ mod tests {
         push_outof_obs(&mut parts, &flags, &phi_obs, 0.0, 0.0, None, 0);
         assert!((parts.get_pos(0).x - 4.0).abs() < 1e-4, "{:?}", parts.get_pos(0));
         assert_eq!(parts.get_pos(1), Vec3::new(5.0, 4.5, 4.5));
-        // adjustNumber: excess deep particles and outside particles killed
         let mut phi = RealGrid::new(size, true);
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             let p = Vec3::new(i as Real + 0.5 - 4.5, j as Real + 0.5 - 4.5, k as Real + 0.5 - 4.5);

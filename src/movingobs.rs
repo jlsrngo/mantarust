@@ -1,4 +1,3 @@
-//! Port of upstream source/movingobs.h + movingobs.cpp.
 
 use crate::general::Error;
 use crate::grid::{cell_type::*, FlagGrid, VecGrid};
@@ -11,14 +10,12 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 static S_ID_CNT: AtomicI32 = AtomicI32::new(10);
 
-/// Upstream class MovingObstacle.
 pub struct MovingObstacle {
     shapes: Vec<Box<dyn Shape>>,
     empty_type: i32,
     id: i32,
 }
 impl MovingObstacle {
-    /// Upstream MovingObstacle(parent, emptyType=TypeEmpty).
     pub fn new(empty_type: i32) -> Result<Self, Error> {
         let cnt = S_ID_CNT.fetch_add(1, Ordering::SeqCst);
         let id = 1 << cnt;
@@ -32,8 +29,6 @@ impl MovingObstacle {
     pub fn add(&mut self, shape: Box<dyn Shape>) { self.shapes.push(shape); }
     pub fn add_typed<S: Shape + 'static>(&mut self, shape: S) { self.shapes.push(Box::new(shape)); }
 
-    /// Upstream moveLinear(t, t0, t1, p0, p1, flags, vel, smooth=true).
-    /// dt replaces getParent()->getDt().
     pub fn move_linear(&mut self, t: Real, t0: Real, t1: Real, p0: Vec3, p1: Vec3, flags: &mut FlagGrid, vel: &mut VecGrid, smooth: bool, dt: Real) {
         let mut alpha = (t - t0) / (t1 - t0);
         if alpha < 0.0 || alpha > 1.0 { return; }
@@ -60,7 +55,6 @@ impl MovingObstacle {
         }
     }
 
-    /// Upstream projectOutside(flags, flip) (reinitMarching with TypeReserved).
     pub fn project_outside(&self, flags: &FlagGrid, parts: &mut BasicParticleSystem) {
         let size = flags.get_size();
         let mut levelset = levelset_new(size, flags.is_3d());
@@ -91,12 +85,10 @@ mod tests {
         mo.move_linear(0.5, 0.0, 1.0, Vec3::new(2.0, 4.5, 4.5), Vec3::new(6.0, 4.5, 4.5), &mut flags, &mut vel, false, 0.1);
         assert!(flags.count_cells(TYPE_OBSTACLE | id, 0, None) > 0);
         assert_eq!(flags[(4, 4, 4)] & id, id);
-        assert!(vel[(4, 4, 4)].x.abs() > 1.0, "{:?}", vel[(4, 4, 4)]); // v=(p1-p0)/(1*0.1)=40
-        // outside the time window: no-op (flags unchanged)
+        assert!(vel[(4, 4, 4)].x.abs() > 1.0, "{:?}", vel[(4, 4, 4)]); 
         let before: Vec<i32> = flags.data().to_vec();
         mo.move_linear(2.0, 0.0, 1.0, Vec3::new(2.0, 4.5, 4.5), Vec3::new(6.0, 4.5, 4.5), &mut flags, &mut vel, false, 0.1);
         assert_eq!(flags.data(), &before[..]);
-        // smooth at midpoint: alpha stays 0.5, velocity factor 6*0.25=1.5
         let mut mo2 = MovingObstacle::new(TYPE_EMPTY).unwrap();
         mo2.add_typed(BoxShape::from_p0_p1(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)));
         let mut flags2 = FlagGrid::flag_new(size, true);
@@ -104,7 +96,7 @@ mod tests {
         let mut vel2 = VecGrid::mac_new(size, true);
         mo2.move_linear(0.5, 0.0, 1.0, Vec3::new(2.0, 4.5, 4.5), Vec3::new(6.0, 4.5, 4.5), &mut flags2, &mut vel2, true, 1.0);
         assert_eq!(flags2[(4, 4, 4)] & mo2.obstacle_id(), mo2.obstacle_id());
-        assert!((vel2[(4, 4, 4)].x - 6.0).abs() < 1e-4, "{:?}", vel2[(4, 4, 4)]); // 4 * 1.5
+        assert!((vel2[(4, 4, 4)].x - 6.0).abs() < 1e-4, "{:?}", vel2[(4, 4, 4)]); 
     }
     #[test] fn project_outside_particles() {
         let size = Vec3i::new(9, 9, 9);
@@ -113,7 +105,7 @@ mod tests {
         flags.set(4, 4, 4, TYPE_OBSTACLE);
         let mo = MovingObstacle::new(TYPE_EMPTY).unwrap();
         let mut parts = BasicParticleSystem::basic_new();
-        parts.add_particle(Vec3::new(4.5, 4.5, 4.5)); // inside obstacle cell
+        parts.add_particle(Vec3::new(4.5, 4.5, 4.5));
         let _ = PDELETE;
         mo.project_outside(&flags, &mut parts);
         assert!(parts.data[0].pos.is_valid());

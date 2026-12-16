@@ -1,9 +1,3 @@
-//! Port of upstream source/shapes.h + shapes.cpp.
-//! Rust: trait Shape (virtuals -> trait methods). Box shape is `BoxShape`
-//! (upstream `Box` collides with std Box). generateMesh() and
-//! collideMesh() are deferred to the mesh step (roadmap 14).
-//! Faithful upstream bugs kept: BoxSDF "lines Z" branch tests
-//! `p.z > p1.x` (not p1.z), and Slope::setAngleyz assigns mAnglexy.
 
 use crate::general::{square, Error};
 use crate::grid::{FlagGrid, Grid, RealGrid, VecGrid};
@@ -11,13 +5,11 @@ use crate::kernel;
 use crate::levelset::levelset_new;
 use crate::vectorbase::{dot, norm, norm_square, normalize, Real, Vec3, Vec3i, M_PI};
 
-/// Upstream Shape::GridType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum ShapeType { TypeNone = 0, TypeBox = 1, TypeSphere = 2, TypeCylinder = 3, TypeSlope = 4 }
 impl ShapeType { pub const fn as_i32(self) -> i32 { self as i32 } }
 
-/// Upstream class Shape (base).
 pub trait Shape: std::any::Any {
     fn shape_type(&self) -> i32;
     fn as_any(&self) -> &dyn std::any::Any;
@@ -30,15 +22,12 @@ pub trait Shape: std::any::Any {
     fn generate_mesh(&self, _mesh: &mut Mesh) -> Result<(), Error> { Ok(()) }
 }
 
-/// Upstream Shape::computeLevelset (size/is_3d from the solver upstream;
-/// parameters here since shapes carry no solver reference).
 pub fn compute_levelset(shape: &dyn Shape, size: Vec3i, is_3d: bool) -> RealGrid {
     let mut phi = levelset_new(size, is_3d);
     shape.generate_levelset(&mut phi);
     phi
 }
 
-/// Upstream ApplyShapeToGrid kernel (generic T).
 pub fn apply_to_grid<T: Clone>(shape: &dyn Shape, grid: &mut Grid<T>, value: T, respect_flags: Option<&FlagGrid>) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -46,7 +35,6 @@ pub fn apply_to_grid<T: Clone>(shape: &dyn Shape, grid: &mut Grid<T>, value: T, 
         if shape.is_inside_grid(i, j, k) { grid.set(i, j, k, value.clone()); }
     }
 }
-/// Upstream ApplyShapeToMACGrid kernel.
 pub fn apply_to_grid_mac(shape: &dyn Shape, grid: &mut VecGrid, value: Vec3, respect_flags: Option<&FlagGrid>) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -58,13 +46,11 @@ pub fn apply_to_grid_mac(shape: &dyn Shape, grid: &mut VecGrid, value: Vec3, res
     }
 }
 
-/// Cell values scalable by a Real factor (ApplyShapeToGridSmooth).
 pub trait SmoothValue: Clone { fn scale(self, f: Real) -> Self; }
 impl SmoothValue for Real { fn scale(self, f: Real) -> Self { self * f } }
 impl SmoothValue for i32 { fn scale(self, f: Real) -> Self { (self as Real * f) as i32 } }
 impl SmoothValue for Vec3 { fn scale(self, f: Real) -> Self { self * f } }
 
-/// Upstream ApplyShapeToGridSmooth kernel.
 pub fn apply_to_grid_smooth<T: SmoothValue>(shape: &dyn Shape, grid: &mut Grid<T>, sigma: Real, shift: Real, value: T, respect_flags: Option<&FlagGrid>) {
     let mut phi = levelset_new(grid.get_size(), grid.is_3d());
     shape.generate_levelset(&mut phi);
@@ -81,7 +67,6 @@ pub fn apply_to_grid_smooth<T: SmoothValue>(shape: &dyn Shape, grid: &mut Grid<T
     }
 }
 
-/// Upstream NullShape.
 pub struct NullShape;
 impl Shape for NullShape {
     fn as_any(&self) -> &dyn std::any::Any { self }
@@ -91,11 +76,9 @@ impl Shape for NullShape {
 }
 pub fn grid_set_const_real(phi: &mut RealGrid, v: Real) { phi.set_const(v); }
 
-/// Upstream Box shape.
 #[derive(Debug, Clone, Copy)]
 pub struct BoxShape { p0: Vec3, p1: Vec3 }
 impl BoxShape {
-    /// Upstream Box(parent, center, p0, p1, size) selection logic.
     pub fn new(center: Vec3, p0: Vec3, p1: Vec3, size: Vec3) -> Result<Self, Error> {
         if center.is_valid() && size.is_valid() {
             Ok(Self { p0: center - size, p1: center + size })
@@ -123,7 +106,6 @@ impl Shape for BoxShape {
     }
     fn generate_levelset(&self, phi: &mut RealGrid) { box_sdf(phi, self.p0, self.p1); }
 }
-/// Upstream BoxSDF kernel (analytic box SDF; see module doc for kept bug).
 pub fn box_sdf(phi: &mut RealGrid, p1: Vec3, p2: Vec3) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -152,7 +134,6 @@ pub fn box_sdf(phi: &mut RealGrid, p1: Vec3, p2: Vec3) {
             let m4 = (square(p2.x - p.x) + square(p2.z - p.z)).sqrt();
             m1.min(m2).min(m3).min(m4)
         } else if p.z > p1.x && p.z < p2.z {
-            // upstream bug: p1.x instead of p1.z — kept faithful
             let m1 = (square(p1.y - p.y) + square(p1.x - p.x)).sqrt();
             let m2 = (square(p2.y - p.y) + square(p1.x - p.x)).sqrt();
             let m3 = (square(p1.y - p.y) + square(p2.x - p.x)).sqrt();
@@ -170,7 +151,6 @@ pub fn box_sdf(phi: &mut RealGrid, p1: Vec3, p2: Vec3) {
     }
 }
 
-/// Upstream Sphere shape.
 #[derive(Debug, Clone, Copy)]
 pub struct SphereShape { center: Vec3, scale: Vec3, radius: Real }
 impl SphereShape {
@@ -194,7 +174,6 @@ impl Shape for SphereShape {
     }
 }
 
-/// Upstream Cylinder shape.
 #[derive(Debug, Clone, Copy)]
 pub struct CylinderShape { center: Vec3, z_dir: Vec3, radius: Real, z_len: Real }
 impl CylinderShape {
@@ -206,7 +185,6 @@ impl CylinderShape {
     pub fn set_radius(&mut self, r: Real) { self.radius = r; }
     pub fn set_z(&mut self, z: Vec3) { self.z_dir = z; self.z_len = normalize(&mut self.z_dir); }
     pub fn get_radius(&self) -> Real { self.radius }
-    /// Upstream getZ(): mZ * mZDir (reconstructs the input vector).
     pub fn get_z(&self) -> Vec3 { self.z_dir * self.z_len }
 }
 impl Shape for CylinderShape {
@@ -225,7 +203,6 @@ impl Shape for CylinderShape {
         cylinder_sdf(phi, self.center, self.radius, self.z_dir, self.z_len);
     }
 }
-/// Upstream CylinderSDF kernel.
 pub fn cylinder_sdf(phi: &mut RealGrid, center: Vec3, radius: Real, zaxis: Vec3, maxz: Real) {
     let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -243,14 +220,12 @@ pub fn cylinder_sdf(phi: &mut RealGrid, center: Vec3, radius: Real, zaxis: Vec3,
     }
 }
 
-/// Upstream Slope shape.
 #[derive(Debug, Clone, Copy)]
 pub struct SlopeShape { angle_xy: Real, angle_yz: Real, origin: Real, gs: Vec3 }
 impl SlopeShape {
     pub fn new(angle_xy: Real, angle_yz: Real, origin: Real, gs: Vec3) -> Self { Self { angle_xy, angle_yz, origin, gs } }
     pub fn set_origin(&mut self, origin: Real) { self.origin = origin; }
     pub fn set_angle_xy(&mut self, v: Real) { self.angle_xy = v; }
-    /// Upstream setAngleyz BUG: assigns mAnglexy (kept faithful).
     pub fn set_angle_yz(&mut self, v: Real) { self.angle_xy = v; }
     pub fn get_origin(&self) -> Real { self.origin }
     pub fn get_angle_xy(&self) -> Real { self.angle_xy }
@@ -260,7 +235,7 @@ impl SlopeShape {
         let beta = -self.angle_yz * M_PI / 180.0;
         let mut n = Vec3::new(alpha.sin() * beta.cos(), alpha.cos() * beta.cos(), beta.sin());
         normalize(&mut n);
-        let fac = norm_square(n).sqrt(); // upstream recomputes after normalize()
+        let fac = norm_square(n).sqrt();
         (n, fac)
     }
 }
@@ -276,17 +251,11 @@ impl Shape for SlopeShape {
         let fac = 1.0 / fac0;
         let (sx, sy, sz, is3) = (phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d());
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
-            // upstream SlopeSDF uses integer indices (no +0.5)
             phi.set(i, j, k, (n.x * i as Real + n.y * j as Real + n.z * k as Real - self.origin) * fac);
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// generateMesh + collideMesh (upstream shapes.cpp mesh generation).
-// Slope::generateMesh keeps the upstream absolute triangle indices
-// (0,1,2)/(2,3,0) even when appending to a non-empty mesh (upstream bug).
-// ---------------------------------------------------------------------------
 
 use crate::mesh::{Mesh, Node, Triangle, NF_COLLIDE, NF_MARKED};
 use crate::vectorbase::{cross, get_orthogonal_vector};
@@ -406,7 +375,6 @@ impl SlopeShape {
     }
 }
 
-/// Upstream Shape::collideMesh(mesh) (margin 0.2, 10 iterations).
 pub fn collide_mesh(shape: &dyn Shape, mesh: &mut Mesh, grid_size: Vec3i, is_3d: bool) {
     let margin = 0.2f32;
     let mut phi = RealGrid::new(grid_size, is_3d);
@@ -430,7 +398,6 @@ pub fn collide_mesh(shape: &dyn Shape, mesh: &mut Mesh, grid_size: Vec3i, is_3d:
     }
 }
 
-/// Upstream Mesh::fromShape(shape, append=false).
 pub fn mesh_from_shape(shape: &(dyn Shape + 'static), mesh: &mut Mesh, append: bool) -> Result<(), Error> {
     if !append { mesh.clear(); }
     if let Some(s) = shape.as_any().downcast_ref::<BoxShape>() { return s.generate_mesh(mesh); }
@@ -476,7 +443,7 @@ mod gen_mesh_tests {
         let sl = SlopeShape::new(0.0, 0.0, 2.0, Vec3::new(9.0, 9.0, 9.0));
         let mut m = Mesh::new();
         let r = sl.generate_mesh(&mut m);
-        assert!(r.is_err()); // open quad: rebuildCorners has no opposites (upstream errMsg path)
+        assert!(r.is_err());
         assert_eq!(m.num_nodes(), 4);
         assert_eq!(m.num_tris(), 2);
     }
@@ -486,7 +453,7 @@ mod gen_mesh_tests {
         m.add_node(Node::new(Vec3::new(3.2, 4.5, 4.5)));
         collide_mesh(&b, &mut m, Vec3i::new(9, 9, 9), true);
         assert!(m.node(0).flags & NF_COLLIDE != 0);
-        assert!(m.node(0).pos.x < 3.2, "{:?}", m.node(0).pos); // pushed outward through min-x face
+        assert!(m.node(0).pos.x < 3.2, "{:?}", m.node(0).pos); 
         let mut m2 = Mesh::new();
         mesh_from_shape(&b, &mut m2, false).unwrap();
         assert_eq!(m2.num_nodes(), 8);
@@ -537,7 +504,7 @@ mod tests {
         sl.generate_levelset(&mut phi3);
         assert_eq!(phi3[(0, 0, 0)], -2.0);
         assert_eq!(phi3[(5, 5, 5)], 3.0);
-        sl.set_angle_yz(30.0); // upstream bug: writes angle_xy
+        sl.set_angle_yz(30.0);
         assert_eq!(sl.get_angle_xy(), 30.0);
         assert_eq!(sl.get_angle_yz(), 0.0);
     }
@@ -558,7 +525,7 @@ mod tests {
         flags.set(4, 4, 4, TYPE_OBSTACLE);
         let mut g2 = Grid::<i32>::new(size, true);
         apply_to_grid(&b, &mut g2, 9, Some(&flags));
-        assert_eq!(g2[(4, 4, 4)], 0); // respected obstacle
+        assert_eq!(g2[(4, 4, 4)], 0);
         let mut rg = RealGrid::new(size, true);
         apply_to_grid_smooth(&b, &mut rg, 1.0, 0.0, 4.0, None);
         assert!((rg[(4, 4, 4)] - 4.0).abs() < 1e-6, "{}", rg[(4, 4, 4)]);

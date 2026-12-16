@@ -1,25 +1,14 @@
-//! Port of upstream source/fluidsolver.h + fluidsolver.cpp.
-//! Deviations: no PbClass/Python layer (create() deferred to the
-//! pwrapper phase; a stub returns Err). Grids in this port own their
-//! buffers (Grid<T>), so the solver temp-grid pool (GridStorage) exists
-//! for parity with upstream getGridPointer/freeGridPointer semantics:
-//! get returns a reused zeroed buffer slice, release() returns it to the
-//! stack top (upstream pointer-rewrite on swap is unnecessary here since
-//! Grid::swap exchanges owned Vec buffers). PYTHON-exposed fields
-//! (timestep/timeTotal/frame/cfl/...) are plain pub fields.
 
 use crate::general::{self, Error};
 use crate::vector4d::Vec4;
 use crate::vectorbase::{Real, Vec3, Vec3i, VECTOR_EPSILON};
 
-/// Upstream FluidSolver::GridStorage (stack of reusable grid buffers).
 #[derive(Debug, Default)]
 pub struct GridStorage<T> {
     pub grids: Vec<Vec<T>>,
     pub used: usize,
 }
 impl<T: Clone + Default> GridStorage<T> {
-    /// Upstream get(size): reuse buffer at stack position used, else allocate.
     pub fn get(&mut self, size: Vec3i) -> Result<&mut [T], Error> {
         if self.grids.len() <= self.used {
             let n = (size.x.max(0) as usize) * (size.y.max(0) as usize) * (size.z.max(0) as usize);
@@ -33,7 +22,6 @@ impl<T: Clone + Default> GridStorage<T> {
         self.used += 1;
         Ok(&mut self.grids[idx])
     }
-    /// Upstream release(ptr): pop the stack (pointer rewrite not needed here).
     pub fn release(&mut self) -> Result<(), Error> {
         if self.used == 0 {
             return Err(Error::new("temp grid inconsistency"));
@@ -41,7 +29,6 @@ impl<T: Clone + Default> GridStorage<T> {
         self.used -= 1;
         Ok(())
     }
-    /// Upstream free(): drop all cached buffers; error while still in use.
     pub fn free(&mut self) -> Result<(), Error> {
         if self.used != 0 {
             return Err(Error::new("can't clean grid cache, some grids are still in use"));
@@ -53,23 +40,14 @@ impl<T: Clone + Default> GridStorage<T> {
     pub fn cached_count(&self) -> usize { self.grids.len() }
 }
 
-/// Upstream class FluidSolver (PYTHON name=Solver).
 pub struct FluidSolver {
-    // PYTHON(name=timestep)
     pub dt: Real,
-    // PYTHON(name=timeTotal)
     pub time_total: Real,
-    // PYTHON(name=frame)
     pub frame: i32,
-    // PYTHON(name=cfl)
     pub cfl: Real,
-    // PYTHON(name=timestepMin)
     pub dt_min: Real,
-    // PYTHON(name=timestepMax)
     pub dt_max: Real,
-    // PYTHON(name=frameLength)
     pub frame_length: Real,
-    // PYTHON(name=timePerFrame)
     pub time_per_frame: Real,
     grid_size: Vec3i,
     dim: i32,
@@ -86,7 +64,6 @@ pub struct FluidSolver {
     grids4d_vec4: GridStorage<Vec4>,
 }
 impl FluidSolver {
-    /// Upstream FluidSolver(gridSize, dim=3, fourthDim=-1) with its checks.
     pub fn new(grid_size: Vec3i, dim: i32, fourth_dim: i32) -> Result<Self, Error> {
         if dim == 4 && fourth_dim > 0 {
             return Err(Error::new("Don't create 4D solvers, use 3D with fourth-dim parameter >0 instead."));
@@ -118,12 +95,10 @@ impl FluidSolver {
     pub fn get_name(&self) -> &str { &self.name }
     pub fn set_name(&mut self, name: &str) { self.name = name.to_string(); }
 
-    /// Upstream create(): Python object creation — deferred (pwrapper phase).
     pub fn create_py_object_stub(&self) -> Result<(), Error> {
         Err(Error::new("FluidSolver::create requires the Python bindings (deferred to the pwrapper phase)"))
     }
 
-    // --- temp grid pool (upstream getGridPointer/freeGridPointer) ---
     pub fn get_grid_pointer_int(&mut self) -> Result<&mut [i32], Error> { self.grids_int.get(self.grid_size) }
     pub fn get_grid_pointer_real(&mut self) -> Result<&mut [Real], Error> { self.grids_real.get(self.grid_size) }
     pub fn get_grid_pointer_vec3(&mut self) -> Result<&mut [Vec3], Error> { self.grids_vec.get(self.grid_size) }
@@ -134,7 +109,6 @@ impl FluidSolver {
     pub fn free_grid_pointer_vec4(&mut self) -> Result<(), Error> { self.grids_vec4.release() }
 
     fn grid4d_size(&self) -> Vec3i {
-        // Upstream 1d-length hack: Vec3i(sx*sy, sz, fourthDim)
         Vec3i::new(self.grid_size.x * self.grid_size.y, self.grid_size.z, self.fourth_dim)
     }
     pub fn get_grid4d_pointer_int(&mut self) -> Result<&mut [i32], Error> { let s = self.grid4d_size(); self.grids4d_int.get(s) }
@@ -146,7 +120,6 @@ impl FluidSolver {
     pub fn free_grid4d_pointer_vec3(&mut self) -> Result<(), Error> { self.grids4d_vec.release() }
     pub fn free_grid4d_pointer_vec4(&mut self) -> Result<(), Error> { self.grids4d_vec4.release() }
 
-    /// Upstream step(): advance one timestep, roll frame at frameLength.
     pub fn step(&mut self) {
         self.time_per_frame += self.dt;
         self.time_total += self.dt;
@@ -159,7 +132,6 @@ impl FluidSolver {
         general::update_qt_gui(true, self.frame, self.time_total, "FluidSolver::step");
     }
 
-    /// Upstream printMemInfo (returns the string instead of printf).
     pub fn print_mem_info(&self) -> String {
         let mut msg = format!("Allocated grids: int {}/{}, ", self.grids_int.used, self.grids_int.grids.len());
         msg += &format!("                 real {}/{}, ", self.grids_real.used, self.grids_real.grids.len());
@@ -174,7 +146,6 @@ impl FluidSolver {
         msg
     }
 
-    /// Upstream adaptTimestep(maxVel) (maxVel unscaled by dt).
     pub fn adapt_timestep(&mut self, max_vel: Real) -> Result<(), Error> {
         let mvt = max_vel * self.dt;
         if !self.lock_dt {
@@ -194,21 +165,17 @@ impl FluidSolver {
     }
 }
 
-/// Upstream mantaMsg(out, level=1).
 pub fn manta_msg(out: &str, level: i32) {
     crate::deb_msg!(level, "{}", out);
 }
-/// Upstream printBuildInfo().
 pub fn print_build_info() -> String {
     let info = general::build_info_string();
     crate::deb_msg!(1, "Build info: {} ", info);
     info
 }
-/// Upstream setDebugLevel(level=1).
 pub fn set_debug_level(level: i32) {
     general::set_debug_level(level);
 }
-/// Upstream assertNumpy() (this build has no numpy, as default upstream).
 pub fn assert_numpy() -> Result<(), Error> {
     Err(Error::new("This scene requires numpy support. Enable compilation in cmake with \"-DNUMPY=1\" "))
 }
@@ -247,10 +214,10 @@ mod tests {
     #[test] fn adapt_dt() {
         let mut s = FluidSolver::new(Vec3i::new(8, 8, 8), 3, -1).unwrap();
         s.dt_min = 0.01; s.dt_max = 2.0; s.frame_length = 10.0; s.cfl = 0.1;
-        s.adapt_timestep(10.0).unwrap(); // mvt=10, dt -> 1*0.1/10=0.01 clamped to dt_min
+        s.adapt_timestep(10.0).unwrap();
         assert!((s.dt - 0.01).abs() < 1e-9, "{}", s.dt);
         let mut s2 = FluidSolver::new(Vec3i::new(8, 8, 8), 3, -1).unwrap();
-        s2.adapt_timestep(0.0).unwrap(); // near frame end: dt = frameLength + eps
+        s2.adapt_timestep(0.0).unwrap();
         assert!((s2.dt - 1.0001).abs() < 1e-6, "{}", s2.dt);
     }
     #[test] fn storage_pool() {
@@ -261,21 +228,20 @@ mod tests {
             g[0] = 5.0;
         }
         assert_eq!(s.grids_real.used_count(), 1);
-        assert!(s.grids_real.free().is_err()); // still in use
+        assert!(s.grids_real.free().is_err());
         s.free_grid_pointer_real().unwrap();
         {
-            let g = s.get_grid_pointer_real().unwrap(); // reused buffer, contents kept
+            let g = s.get_grid_pointer_real().unwrap();
             assert_eq!(g[0], 5.0);
         }
         s.free_grid_pointer_real().unwrap();
-        assert!(s.free_grid_pointer_real().is_err()); // inconsistency
+        assert!(s.free_grid_pointer_real().is_err());
         s.grids_real.free().unwrap();
         assert_eq!(s.grids_real.cached_count(), 0);
         let g4 = s.get_grid4d_pointer_real().unwrap();
         assert_eq!(g4.len(), (4 * 3) * 2 * 3);
         s.free_grid4d_pointer_real().unwrap();
         assert!(s.print_mem_info().contains("real"));
-        // >200 live grids -> error (upstream)
         let mut err = false;
         for _ in 0..205 {
             match s.get_grid_pointer_int() {

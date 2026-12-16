@@ -1,8 +1,3 @@
-//! Port of upstream source/plugin/fluidguiding.cpp.
-//! Deviations: blur globals (gBlurPrecomputed/gBlurKernelRadius/
-//! gBlurKernel) are thread_locals; upsteam assertMsg -> panic;
-//! solvePressure call becomes pressure::solve_pressure with
-//! PressureOpts (MG cache threaded through iterations, Result propagated).
 
 use crate::grid::{FlagGrid, RealGrid, VecGrid};
 use crate::kernel;
@@ -26,7 +21,6 @@ fn mult_const_real(grid: &mut VecGrid, f: Real) {
     for c in grid.data_mut().iter_mut() { *c *= f; }
 }
 
-/// Upstream get1DGaussianBlurKernel.
 pub fn get_1d_gaussian_blur_kernel(n: i64, sigma: i32) -> RcMatrix {
     let sigma_r = sigma as Real;
     let mut g = RcMatrix::with_size(n, 0);
@@ -41,7 +35,6 @@ pub fn get_1d_gaussian_blur_kernel(n: i64, sigma: i32) -> RcMatrix {
     g.mul_scalar((1.0 / sum_g) as f64)
 }
 
-/// Upstream apply1DKernelDirX kernel.
 pub fn apply_1d_kernel_dir_x(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatrix) {
     let (sx, sy, sz, is3) = (out.get_size_x(), out.get_size_y(), out.get_size_z(), out.is_3d());
     let nx = input.get_size_x();
@@ -52,7 +45,6 @@ pub fn apply_1d_kernel_dir_x(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatr
         let mut ii = i as i64 - k_centre;
         for _m in 0..kn {
             if ii < 0 {
-                // skip (upstream continue)
             } else if ii >= nx as i64 {
                 break;
             } else {
@@ -66,7 +58,6 @@ pub fn apply_1d_kernel_dir_x(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatr
     }
 }
 
-/// Upstream apply1DKernelDirY kernel.
 pub fn apply_1d_kernel_dir_y(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatrix) {
     let (sx, sy, sz, is3) = (out.get_size_x(), out.get_size_y(), out.get_size_z(), out.is_3d());
     let ny = input.get_size_y();
@@ -90,7 +81,6 @@ pub fn apply_1d_kernel_dir_y(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatr
     }
 }
 
-/// Upstream apply1DKernelDirZ kernel.
 pub fn apply_1d_kernel_dir_z(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatrix) {
     let (sx, sy, sz, is3) = (out.get_size_x(), out.get_size_y(), out.get_size_z(), out.is_3d());
     let nz = input.get_size_z();
@@ -114,7 +104,6 @@ pub fn apply_1d_kernel_dir_z(input: &VecGrid, out: &mut VecGrid, kernel: &RcMatr
     }
 }
 
-/// Upstream applySeparableKernel2D.
 pub fn apply_separable_kernel_2d(grid: &mut VecGrid, flags: &FlagGrid, kernel: &RcMatrix) {
     let size = grid.get_size();
     let is3 = grid.is_3d();
@@ -134,7 +123,6 @@ pub fn apply_separable_kernel_2d(grid: &mut VecGrid, flags: &FlagGrid, kernel: &
     }
 }
 
-/// Upstream applySeparableKernel3D.
 pub fn apply_separable_kernel_3d(grid: &mut VecGrid, flags: &FlagGrid, kernel: &RcMatrix) {
     let size = grid.get_size();
     let is3 = grid.is_3d();
@@ -156,7 +144,6 @@ pub fn apply_separable_kernel_3d(grid: &mut VecGrid, flags: &FlagGrid, kernel: &
     }
 }
 
-/// Upstream applySeparableKernel.
 pub fn apply_separable_kernel(grid: &mut VecGrid, flags: &FlagGrid, kernel: &RcMatrix) {
     if !grid.is_3d() {
         apply_separable_kernel_2d(grid, flags, kernel);
@@ -165,7 +152,6 @@ pub fn apply_separable_kernel(grid: &mut VecGrid, flags: &FlagGrid, kernel: &RcM
     }
 }
 
-/// Upstream getRNorm.
 pub fn get_r_norm(x: &VecGrid, z: &VecGrid) -> Real {
     let mut r = VecGrid::mac_new(x.get_size(), x.is_3d());
     let _ = r.copy_from(x, true);
@@ -173,7 +159,6 @@ pub fn get_r_norm(x: &VecGrid, z: &VecGrid) -> Real {
     r.get_max_abs()
 }
 
-/// Upstream getSNorm.
 pub fn get_s_norm(rho: Real, z: &VecGrid, z_prev: &VecGrid) -> Real {
     let mut s = VecGrid::mac_new(z_prev.get_size(), z_prev.is_3d());
     let _ = s.copy_from(z_prev, true);
@@ -182,18 +167,15 @@ pub fn get_s_norm(rho: Real, z: &VecGrid, z_prev: &VecGrid) -> Real {
     s.get_max_abs()
 }
 
-/// Upstream getEpsPri.
 pub fn get_eps_pri(eps_abs: Real, eps_rel: Real, x: &VecGrid, z: &VecGrid) -> Real {
     let max_norm = x.get_max_abs().max(z.get_max_abs());
     (if x.is_3d() { 3.0 } else { 2.0f32 }).sqrt() * eps_abs + eps_rel * max_norm
 }
 
-/// Upstream getEpsDual.
 pub fn get_eps_dual(eps_abs: Real, eps_rel: Real, y: &VecGrid) -> Real {
     (if y.is_3d() { 3.0 } else { 2.0f32 }).sqrt() * eps_abs + eps_rel * y.get_max_abs()
 }
 
-/// Upstream getSpiralVelocity.
 pub fn get_spiral_velocity(flags: &FlagGrid, vel: &mut VecGrid, strength: Real, with_3d: bool) {
     let nx = flags.get_size_x();
     let ny = flags.get_size_y();
@@ -217,7 +199,6 @@ pub fn get_spiral_velocity(flags: &FlagGrid, vel: &mut VecGrid, strength: Real, 
     mult_const_real(vel, strength);
 }
 
-/// Upstream setGradientYWeight.
 pub fn set_gradient_y_weight(w: &mut RealGrid, min_y: i32, max_y: i32, val_at_min: Real, val_at_max: Real) {
     let (sx, sy, sz, is3) = (w.get_size_x(), w.get_size_y(), w.get_size_z(), w.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -232,14 +213,12 @@ pub fn set_gradient_y_weight(w: &mut RealGrid, min_y: i32, max_y: i32, val_at_mi
     }
 }
 
-/// Upstream applySeparableGaussianBlur.
 pub fn apply_separable_gaussian_blur(grid: &mut VecGrid, flags: &FlagGrid, kernel: &RcMatrix) {
     let precomputed = BLUR_PRECOMPUTED.with(|b| *b.borrow());
     assert!(precomputed, "Error - blue kernel not precomputed");
     apply_separable_kernel(grid, flags, kernel);
 }
 
-/// Upstream ADMM_precompute_Separable.
 pub fn admm_precompute_separable(blur_radius: i32) {
     let precomputed = BLUR_PRECOMPUTED.with(|b| *b.borrow());
     if precomputed {
@@ -258,7 +237,6 @@ fn blur_kernel_global() -> RcMatrix {
     BLUR_KERNEL.with(|k| k.borrow().clone())
 }
 
-/// Upstream applyApproxInvM.
 pub fn apply_approx_inv_m(v: &mut VecGrid, flags: &FlagGrid, inv_a: &VecGrid) {
     let mut v_new = VecGrid::mac_new(v.get_size(), v.is_3d());
     let _ = v_new.copy_from(v, true);
@@ -272,7 +250,6 @@ pub fn apply_approx_inv_m(v: &mut VecGrid, flags: &FlagGrid, inv_a: &VecGrid) {
     v.sub(&v_new);
 }
 
-/// Upstream precomputeQ.
 pub fn precompute_q(q: &mut VecGrid, flags: &FlagGrid, vel_t_region: &VecGrid, vel_c: &VecGrid, kernel: &RcMatrix, sigma: Real) {
     let _ = q.copy_from(vel_t_region, true);
     q.sub(vel_c);
@@ -282,7 +259,6 @@ pub fn precompute_q(q: &mut VecGrid, flags: &FlagGrid, vel_t_region: &VecGrid, v
     add_scaled_real(q, vel_c, -sigma);
 }
 
-/// Upstream precomputeInvA.
 pub fn precompute_inv_a(inv_a: &mut VecGrid, weight: &RealGrid, sigma: Real) {
     for idx in 0..inv_a.len() {
         let w = weight.data()[idx];
@@ -293,7 +269,6 @@ pub fn precompute_inv_a(inv_a: &mut VecGrid, weight: &RealGrid, sigma: Real) {
     }
 }
 
-/// Upstream prox_f.
 pub fn prox_f(v: &mut VecGrid, flags: &FlagGrid, q: &VecGrid, vel_c: &VecGrid, sigma: Real, inv_a: &VecGrid) {
     mult_const_real(v, sigma);
     v.add(q);
@@ -301,7 +276,6 @@ pub fn prox_f(v: &mut VecGrid, flags: &FlagGrid, q: &VecGrid, vel_c: &VecGrid, s
     v.add(vel_c);
 }
 
-/// Upstream PD_fluid_guiding.
 #[allow(clippy::too_many_arguments)]
 pub fn pd_fluid_guiding(vel: &mut VecGrid, vel_t: &VecGrid, pressure: &mut RealGrid, flags: &FlagGrid, weight: &RealGrid, blur_radius: i32, theta: Real, tau: Real, sigma: Real, eps_rel: Real, eps_abs: Real, max_iters: i32, phi: Option<&RealGrid>, per_cell_corr: Option<&RealGrid>, fractions: Option<&VecGrid>, obvel: Option<&VecGrid>, gf_clamp: Real, cg_max_iter_fac: Real, cg_accuracy: Real, preconditioner: i32, zero_pressure_fixing: bool, curv: Option<&RealGrid>, surf_tens: Real) -> Result<(), crate::general::Error> {
     let size = vel.get_size();
@@ -354,7 +328,6 @@ pub fn pd_fluid_guiding(vel: &mut VecGrid, vel_t: &VecGrid, pressure: &mut RealG
     Ok(())
 }
 
-/// Upstream releaseBlurPrecomp.
 pub fn release_blur_precomp() {
     BLUR_PRECOMPUTED.with(|b| *b.borrow_mut() = false);
     BLUR_KERNEL_RADIUS.with(|r| *r.borrow_mut() = -1);
@@ -401,11 +374,8 @@ mod tests {
         kernel.set_element(0, 2, 0.2);
         let mut out = VecGrid::mac_new(size, true);
         apply_1d_kernel_dir_x(&input, &mut out, &kernel);
-        // out(4) = in(3)*k2 + in(4)*k1 + in(5)*k0 = 3*.2+4*.7+5*.1 = 3.9
         assert!((out[(4, 4, 4)].x - 3.9).abs() < 1e-6, "{}", out[(4, 4, 4)].x);
-        // out(0) = in(0)*k1 + in(1)*k0 = 0 + 0.1
         assert!((out[(0, 4, 4)].x - 0.1).abs() < 1e-6);
-        // separable blur with obstacle restore, quadratic field
         let mut grid = VecGrid::mac_new(size, true);
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             grid.set(i, j, k, Vec3::new((i * i) as Real, 0.0, 0.0));
@@ -418,8 +388,6 @@ mod tests {
         apply_separable_kernel(&mut grid, &flags, &gk);
         assert_eq!(grid[(4, 4, 4)].x, 16.0);
         assert_eq!(grid[(3, 4, 4)].x, 9.0);
-        // (5,4,4) is restored too (obstacle at i-1); (6,4,4) is blurred:
-        // x-field i^2 convolved: 25*w2 + 36*w1 + 49*w0 with symmetric kernel
         assert_eq!(grid[(5, 4, 4)].x, 25.0);
         let expect6 = 25.0 * gk.get(0, 2) + 36.0 * gk.get(0, 1) + 49.0 * gk.get(0, 0);
         assert!((grid[(6, 4, 4)].x - expect6).abs() < 1e-4, "{} vs {}", grid[(6, 4, 4)].x, expect6);
@@ -465,7 +433,6 @@ mod tests {
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
         admm_precompute_separable(2);
-        // invA
         let mut weight = RealGrid::new(size, true);
         weight.set_const(0.5);
         let mut inv_a = VecGrid::mac_new(size, true);
@@ -474,7 +441,6 @@ mod tests {
         weight.set_const(0.0);
         precompute_inv_a(&mut inv_a, &weight, 0.0);
         assert_eq!(inv_a[(4, 4, 4)], Vec3::splat(100.0));
-        // Q interior: 2*blur^2(0.5) - sigma*0.5 with sigma=1
         let mut vel_t = VecGrid::mac_new(size, true);
         vel_t.set_const(Vec3::new(1.0, 0.0, 0.0));
         let mut vel_c = VecGrid::mac_new(size, true);
@@ -483,14 +449,12 @@ mod tests {
         let mut q = VecGrid::mac_new(size, true);
         precompute_q(&mut q, &flags, &vel_t, &vel_c, &kernel, 1.0);
         assert!((q[(4, 4, 4)].x - 0.5).abs() < 1e-5, "{}", q[(4, 4, 4)].x);
-        // applyApproxInvM interior: v=1, invA=2 -> v_new=8... v = 2-8 = -6
         let mut v = VecGrid::mac_new(size, true);
         v.set_const(Vec3::new(1.0, 0.0, 0.0));
         let mut inv2 = VecGrid::mac_new(size, true);
         inv2.set_const(Vec3::splat(2.0));
         apply_approx_inv_m(&mut v, &flags, &inv2);
         assert!((v[(4, 4, 4)].x + 6.0).abs() < 1e-4, "{}", v[(4, 4, 4)].x);
-        // release: blur asserts, then different radius allowed
         release_blur_precomp();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut g = VecGrid::mac_new(size, true);

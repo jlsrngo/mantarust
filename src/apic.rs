@@ -1,6 +1,3 @@
-//! Port of upstream source/plugin/apic.cpp (Affine Particle-In-Cell).
-//! Flat-index stencil arithmetic follows upstream exactly, including
-//! its unchecked indexing (upstream TODO: check index for safety).
 
 use crate::general::clamp as scalar_clamp;
 use crate::grid::{FlagGrid, VecGrid};
@@ -15,13 +12,11 @@ fn safe_divide_vec3(v: Vec3, d: Vec3) -> Vec3 {
     )
 }
 
-/// Upstream knApicMapLinearVec3ToMACGrid kernel (pts, single).
 pub fn kn_apic_map_linear_vec3_to_mac_grid(parts: &BasicParticleSystem, mass: &mut VecGrid, vel: &mut VecGrid, part_vel: &ParticleDataImpl<Vec3>, cpx: &ParticleDataImpl<Vec3>, cpy: &ParticleDataImpl<Vec3>, cpz: &ParticleDataImpl<Vec3>, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let (dx1, dy1, dz1) = (1i64, vel.base().get_stride_y(), vel.base().get_stride_z());
     let d_x = [0i64, dx1];
     let d_y = [0i64, dy1];
     let d_z = [0i64, dz1];
-    // strides of the MAC grid being written (vg in upstream)
     let (dx1, dy1, dz1) = (vel.base().get_stride_x(), vel.base().get_stride_y(), vel.base().get_stride_z());
     let _ = (dx1, dy1, dz1);
     for idx in 0..parts.size() as usize {
@@ -41,7 +36,6 @@ pub fn kn_apic_map_linear_vec3_to_mac_grid(parts: &BasicParticleSystem, mass: &m
         let wci = scalar_clamp(pos.x - ci as Real - 0.5, 0.0, 1.0);
         let wcj = scalar_clamp(pos.y - cj as Real - 0.5, 0.0, 1.0);
         let wck = scalar_clamp(pos.z - ck as Real - 0.5, 0.0, 1.0);
-        // u-face
         {
             let gidx = (fi * d_x[1] + cj * d_y[1] + ck * d_z[1]) as usize;
             let gpos = Vec3::new(fi as Real, cj as Real + 0.5, ck as Real + 0.5);
@@ -60,7 +54,6 @@ pub fn kn_apic_map_linear_vec3_to_mac_grid(parts: &BasicParticleSystem, mass: &m
                 }
             }
         }
-        // v-face
         {
             let gidx = (ci * d_x[1] + fj * d_y[1] + ck * d_z[1]) as usize;
             let gpos = Vec3::new(ci as Real + 0.5, fj as Real, ck as Real + 0.5);
@@ -80,7 +73,6 @@ pub fn kn_apic_map_linear_vec3_to_mac_grid(parts: &BasicParticleSystem, mass: &m
             }
         }
         if !vel.is_3d() { continue; }
-        // w-face
         {
             let gidx = (ci * d_x[1] + cj * d_y[1] + fk * d_z[1]) as usize;
             let gpos = Vec3::new(ci as Real + 0.5, cj as Real + 0.5, fk as Real);
@@ -102,7 +94,6 @@ pub fn kn_apic_map_linear_vec3_to_mac_grid(parts: &BasicParticleSystem, mass: &m
     }
 }
 
-/// Upstream apicMapPartsToMAC.
 pub fn apic_map_parts_to_mac(flags: &FlagGrid, vel: &mut VecGrid, parts: &BasicParticleSystem, part_vel: &ParticleDataImpl<Vec3>, cpx: &ParticleDataImpl<Vec3>, cpy: &ParticleDataImpl<Vec3>, cpz: &ParticleDataImpl<Vec3>, mass_in: Option<&mut VecGrid>, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let _ = flags;
     let mut owned_mass = VecGrid::new(vel.get_size(), vel.is_3d());
@@ -121,7 +112,6 @@ pub fn apic_map_parts_to_mac(flags: &FlagGrid, vel: &mut VecGrid, parts: &BasicP
     }
 }
 
-/// Upstream knApicMapLinearMACGridToVec3 kernel (pts).
 pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>, cpx: &mut ParticleDataImpl<Vec3>, cpy: &mut ParticleDataImpl<Vec3>, cpz: &mut ParticleDataImpl<Vec3>, parts: &BasicParticleSystem, vg: &VecGrid, _flags: &FlagGrid, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     let d_x = [0i64, vg.base().get_stride_x()];
     let d_y = [0i64, vg.base().get_stride_y()];
@@ -147,7 +137,6 @@ pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>
         let wci = scalar_clamp(pos.x - ci as Real - 0.5, 0.0, 1.0);
         let wcj = scalar_clamp(pos.y - cj as Real - 0.5, 0.0, 1.0);
         let wck = scalar_clamp(pos.z - ck as Real - 0.5, 0.0, 1.0);
-        // u
         {
             let gidx = fi * d_x[1] + cj * d_y[1] + ck * d_z[1];
             let wx = [1.0 - wfi, wfi];
@@ -166,7 +155,6 @@ pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>
                 }
             }
         }
-        // v
         {
             let gidx = ci * d_x[1] + fj * d_y[1] + ck * d_z[1];
             let wx = [1.0 - wci, wci];
@@ -186,7 +174,6 @@ pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>
             }
         }
         if !vg.is_3d() { continue; }
-        // w
         {
             let gidx = ci * d_x[1] + cj * d_y[1] + fk * d_z[1];
             let wx = [1.0 - wci, wci];
@@ -208,7 +195,6 @@ pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>
     }
 }
 
-/// Upstream apicMapMACGridToParts.
 pub fn apic_map_mac_grid_to_parts(part_vel: &mut ParticleDataImpl<Vec3>, cpx: &mut ParticleDataImpl<Vec3>, cpy: &mut ParticleDataImpl<Vec3>, cpz: &mut ParticleDataImpl<Vec3>, parts: &BasicParticleSystem, vel: &VecGrid, flags: &FlagGrid, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
     kn_apic_map_linear_mac_grid_to_vec3(part_vel, cpx, cpy, cpz, parts, vel, flags, ptype, exclude);
 }
@@ -233,7 +219,6 @@ mod tests {
     #[test] fn parts_to_mac_exact() {
         let size = Vec3i::new(9, 9, 9);
         let flags = FlagGrid::flag_new(size, true);
-        // zero affine terms: pure PIC weights, single particle at cell center
         let (parts, vp, cpx, cpy, cpz) = setup(Vec3::new(4.5, 4.5, 4.5), Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO);
         let mut vel = VecGrid::mac_new(size, true);
         apic_map_parts_to_mac(&flags, &mut vel, &parts, &vp, &cpx, &cpy, &cpz, None, None, 0);
@@ -255,7 +240,6 @@ mod tests {
         let _ = (&cpx, &cpy, &cpz);
         let mut vel = VecGrid::mac_new(size, true);
         apic_map_parts_to_mac(&flags, &mut vel, &parts, &vp, &cpx2, &cpy2, &cpz2, None, None, 0);
-        // hand-computed: offset +-0.5 along each axis times cp component (2)
         assert_eq!(vel[(4, 4, 4)], Vec3::new(-1.0, -1.0, -1.0));
         assert_eq!(vel[(5, 4, 4)].x, 1.0);
         assert_eq!(vel[(4, 5, 4)].y, 1.0);
@@ -275,11 +259,9 @@ mod tests {
         let mut cpz = PdataVec3::from_data(vec![Vec3::ZERO]);
         apic_map_mac_grid_to_parts(&mut vp, &mut cpx, &mut cpy, &mut cpz, &parts, &vel, &flags, None, 0);
         assert_eq!(vp.data[0], Vec3::new(1.0, 2.0, 3.0));
-        // constant field: all affine coefficients vanish (gw sums cancel)
         assert_eq!(cpx.data[0], Vec3::ZERO);
         assert_eq!(cpy.data[0], Vec3::ZERO);
         assert_eq!(cpz.data[0], Vec3::ZERO);
-        // general position: velocity still exact for constant field
         let (parts2, _a, _b, _c, _d) = setup(Vec3::new(4.3, 4.6, 4.4), Vec3::ZERO, Vec3::ZERO);
         apic_map_mac_grid_to_parts(&mut vp, &mut cpx, &mut cpy, &mut cpz, &parts2, &vel, &flags, None, 0);
         assert!((vp.data[0].x - 1.0).abs() < 1e-6 && (vp.data[0].y - 2.0).abs() < 1e-6 && (vp.data[0].z - 3.0).abs() < 1e-6, "{:?}", vp.data[0]);

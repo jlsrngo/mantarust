@@ -1,19 +1,7 @@
-//! Port of upstream source/grid.h/.cpp — part 5a: GridBase only.
-//!
-//! Upstream GridBase gets size/dx/3D from its FluidSolver parent and
-//! Grid<T>'s constructor computes mStrideZ = is2D ? 0 : sx*sy and
-//! mDx = 1/max(size). FluidSolver is roadmap step 12, so here size and
-//! is_3d are constructor parameters with exactly those derived values.
-//! Debug-only index checks (DEBUG_ONLY in C++) are explicit here:
-//! check_index returns Err with the upstream message text.
-//! Remaining grid.h parts (Grid<T> storage, MACGrid, FlagGrid,
-//! compound ops, I/O) follow as separate small commits.
 
 use crate::general::{Error, IndexInt};
 use crate::vectorbase::{Real, Vec3, Vec3i};
 
-/// Upstream GridBase::GridType values (bit-combinable; MAC sets
-/// TypeMAC|TypeVec3, FlagGrid sets TypeFlags|TypeInt).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum GridType {
@@ -28,26 +16,19 @@ pub enum GridType {
 impl GridType {
     pub const fn as_i32(self) -> i32 { self as i32 }
 }
-/// Combined type value as upstream's cast: (TypeMAC | TypeVec3).
 pub const TYPE_MAC_VEC3: i32 = GridType::TypeMAC.as_i32() | GridType::TypeVec3.as_i32();
-/// Combined type value: (TypeFlags | TypeInt).
 pub const TYPE_FLAGS_INT: i32 = GridType::TypeFlags.as_i32() | GridType::TypeInt.as_i32();
 
-/// Upstream class GridBase (without PbClass/FluidSolver parent, see module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridBase {
     m_type: i32,
     m_size: Vec3i,
     m_dx: Real,
     m_3d: bool,
-    /// Precomputed Z shift (2D compatibility: 0 for 2D grids).
     m_stride_z: IndexInt,
-    /// Upstream PbClass name, used in checkIndex messages; "" by default.
     pub name: String,
 }
 impl GridBase {
-    /// Mirrors Grid<T> construction from the solver: size/is_3d from the
-    /// (future) FluidSolver, mStrideZ = is2D ? 0 : sx*sy, mDx = 1/max(size).
     pub fn new(size: Vec3i, is_3d: bool) -> Self {
         let m_stride_z = if is_3d { size.x as IndexInt * size.y as IndexInt } else { 0 };
         Self {
@@ -71,19 +52,16 @@ impl GridBase {
     pub fn get_dx(&self) -> Real { self.m_dx }
     pub fn get_type(&self) -> i32 { self.m_type }
     pub fn is_3d(&self) -> bool { self.m_3d }
-    /// Upstream grid4d compatibility: GridBase is never 4D.
     pub fn is_4d(&self) -> bool { false }
     pub fn get_size_t(&self) -> i32 { 1 }
     pub fn get_stride_t(&self) -> i32 { 0 }
 
-    /// Upstream checkIndex(i,j,k) (errMsg throw -> Err here).
     pub fn check_index(&self, i: i32, j: i32, k: i32) -> Result<(), Error> {
         if i < 0 || j < 0 || k < 0 || i >= self.m_size.x || j >= self.m_size.y || k >= self.m_size.z {
             return Err(Error::new(format!("Grid {} dim {} : index {},{},{} out of bound ", self.name, self.m_size, i, j, k)));
         }
         Ok(())
     }
-    /// Upstream checkIndex(idx).
     pub fn check_index_flat(&self, idx: IndexInt) -> Result<(), Error> {
         let total = self.m_size.x as IndexInt * self.m_size.y as IndexInt * self.m_size.z as IndexInt;
         if idx < 0 || idx >= total {
@@ -91,62 +69,44 @@ impl GridBase {
         }
         Ok(())
     }
-    /// Upstream isInBounds(pos) (no boundary shrink).
     pub fn is_in_bounds(&self, p: Vec3i) -> bool {
         p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < self.m_size.x && p.y < self.m_size.y && p.z < self.m_size.z
     }
-    /// Upstream isInBounds(pos, bnd); in 2D z must be exactly 0.
     pub fn is_in_bounds_bnd(&self, p: Vec3i, bnd: i32) -> bool {
         let mut ret = p.x >= bnd && p.y >= bnd && p.x < self.m_size.x - bnd && p.y < self.m_size.y - bnd;
         if self.m_3d { ret &= p.z >= bnd && p.z < self.m_size.z - bnd; } else { ret &= p.z == 0; }
         ret
     }
-    /// Upstream isInBounds(Vec3 pos, bnd=0) via toVec3i truncation.
     pub fn is_in_bounds_vec3(&self, p: Vec3, bnd: i32) -> bool {
         self.is_in_bounds_bnd(Vec3i::new(p.x as i32, p.y as i32, p.z as i32), bnd)
     }
-    /// Upstream isInBounds(idx).
     pub fn is_in_bounds_idx(&self, idx: IndexInt) -> bool {
         let total = self.m_size.x as IndexInt * self.m_size.y as IndexInt * self.m_size.z as IndexInt;
         idx >= 0 && idx < total
     }
-    /// Upstream index(i,j,k): i + sx*j + strideZ*k (no check; see check_index).
     pub fn index(&self, i: i32, j: i32, k: i32) -> IndexInt {
         i as IndexInt + self.m_size.x as IndexInt * j as IndexInt + self.m_stride_z * k as IndexInt
     }
     pub fn index_pos(&self, pos: Vec3i) -> IndexInt { self.index(pos.x, pos.y, pos.z) }
-    /// Upstream 4d-compat index(i,j,k,unused) = index(i,j,k).
     pub fn index_4d(&self, i: i32, j: i32, k: i32, _t: i32) -> IndexInt { self.index(i, j, k) }
-    /// Upstream isInBounds(i,j,k,t,bnd): false unless t==0.
     pub fn is_in_bounds_4d(&self, i: i32, j: i32, k: i32, t: i32, bnd: i32) -> bool {
         if t != 0 { return false; }
         self.is_in_bounds_bnd(Vec3i::new(i, j, k), bnd)
     }
 }
 
-/// Upstream calcGridSizeFactor(s1, s2) (grid.h free helper).
 pub fn calc_grid_size_factor(s1: Vec3i, s2: Vec3i) -> Vec3 {
     Vec3::new(s1.x as Real / s2.x as Real, s1.y as Real / s2.y as Real, s1.z as Real / s2.z as Real)
 }
 
-// ---------------------------------------------------------------------------
-// Part 5b: Grid<T> storage (upstream Grid<T> in grid.h/.cpp).
-// Deviations: owned Vec<T> instead of solver-managed pointer (no
-// FluidSolver yet, roadmap step 12; no external-data mode), clear() fills
-// T::default() instead of memset 0, copyFrom's assertMsg -> Err.
-// Deferred: interpolation (util step), file I/O (fileio step), compound
-// grid operators/norms/boundaries/permute (5c), MACGrid (5d), FlagGrid (5e).
-// ---------------------------------------------------------------------------
 
 use std::ops::{AddAssign, Deref, DerefMut, Index, IndexMut, Mul, MulAssign, SubAssign};
 
-/// Upstream typeList<T>() helper: grid type marker per cell type.
 pub trait GridCellType { const GRID_TYPE: i32; }
 impl GridCellType for Real { const GRID_TYPE: i32 = GridType::TypeReal.as_i32(); }
 impl GridCellType for i32 { const GRID_TYPE: i32 = GridType::TypeInt.as_i32(); }
 impl GridCellType for Vec3 { const GRID_TYPE: i32 = GridType::TypeVec3.as_i32(); }
 
-/// Upstream template<class T> class Grid : public GridBase.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid<T> {
     base: GridBase,
@@ -156,7 +116,6 @@ impl<T> Deref for Grid<T> { type Target = GridBase; fn deref(&self) -> &GridBase
 impl<T> DerefMut for Grid<T> { fn deref_mut(&mut self) -> &mut GridBase { &mut self.base } }
 
 impl<T: Clone + Default + GridCellType> Grid<T> {
-    /// Upstream Grid(parent, show): zero-filled, type = typeList<T>().
     pub fn new(size: Vec3i, is_3d: bool) -> Self {
         let base = GridBase::new(size, is_3d);
         let n = total_cells(size);
@@ -166,8 +125,6 @@ impl<T: Clone + Default + GridCellType> Grid<T> {
     }
 }
 impl<T> Grid<T> {
-    /// Grid from an existing buffer (type marker left TypeNone; set via
-    /// base_mut().set_type). Length must equal sx*sy*sz.
     pub fn from_vec(size: Vec3i, is_3d: bool, data: Vec<T>) -> Self {
         assert_eq!(data.len(), total_cells(size), "Grid::from_vec size mismatch");
         Self { base: GridBase::new(size, is_3d), data }
@@ -179,22 +136,16 @@ impl<T> Grid<T> {
     pub fn len(&self) -> usize { self.data.len() }
     pub fn is_empty(&self) -> bool { self.data.is_empty() }
 
-    /// Upstream get(i,j,k) / operator()(i,j,k).
     pub fn get(&self, i: i32, j: i32, k: i32) -> &T { &self.data[self.base.index(i, j, k) as usize] }
     pub fn get_mut(&mut self, i: i32, j: i32, k: i32) -> &mut T { let idx = self.base.index(i, j, k) as usize; &mut self.data[idx] }
-    /// Upstream get(idx) / operator[](idx).
     pub fn get_idx(&self, idx: IndexInt) -> &T { &self.data[idx as usize] }
     pub fn get_idx_mut(&mut self, idx: IndexInt) -> &mut T { &mut self.data[idx as usize] }
-    /// Upstream get(pos) / operator()(pos).
     pub fn get_pos(&self, pos: Vec3i) -> &T { self.get(pos.x, pos.y, pos.z) }
     pub fn get_pos_mut(&mut self, pos: Vec3i) -> &mut T { self.get_mut(pos.x, pos.y, pos.z) }
-    /// Upstream set(i,j,k,val).
     pub fn set(&mut self, i: i32, j: i32, k: i32, val: T) { *self.get_mut(i, j, k) = val; }
 
-    /// Upstream getGridType().
     pub fn get_grid_type(&self) -> i32 { self.base.get_type() }
 
-    /// Upstream swap(): data pointers exchanged; dims must match.
     pub fn swap(&mut self, other: &mut Grid<T>) -> Result<(), Error> {
         if other.get_size() != self.get_size() {
             return Err(Error::new("Grid::swap(): Grid dimensions mismatch."));
@@ -204,12 +155,8 @@ impl<T> Grid<T> {
     }
 }
 impl<T: Clone + Default> Grid<T> {
-    /// Upstream clear(): all cells zero (memset in C++).
     pub fn clear(&mut self) { self.data.fill(T::default()); }
-    /// Upstream setConst(T).
     pub fn set_const(&mut self, v: T) { self.data.fill(v); }
-    /// Upstream copyFrom(a, copyType=true). Size mismatch -> Err
-    /// (upstream assertMsg text).
     pub fn copy_from(&mut self, a: &Grid<T>, copy_type: bool) -> Result<(), Error> {
         if a.get_size() != self.get_size() {
             return Err(Error::new(format!("different grid resolutions {} vs {}", a.get_size(), self.get_size())));
@@ -220,24 +167,17 @@ impl<T: Clone + Default> Grid<T> {
     }
 }
 impl<T: Clone + AddAssign<T>> Grid<T> {
-    /// Upstream addConst(T) (knGridAddConstReal).
     pub fn add_const(&mut self, v: T) { for c in self.data.iter_mut() { *c += v.clone(); } }
-    /// Upstream add(a) (gridAdd).
     pub fn add(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::add size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c += o.clone(); } }
 }
 impl<T: Clone + SubAssign<T>> Grid<T> {
-    /// Upstream sub(a) (gridSub).
     pub fn sub(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::sub size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c -= o.clone(); } }
 }
 impl<T: Clone + MulAssign<T>> Grid<T> {
-    /// Upstream multConst(T) (knGridMultConst).
     pub fn mult_const(&mut self, v: T) { for c in self.data.iter_mut() { *c *= v.clone(); } }
-    /// Upstream mult(a) (gridMult).
     pub fn mult(&mut self, a: &Grid<T>) { assert_eq!(a.len(), self.len(), "Grid::mult size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c *= o.clone(); } }
 }
 impl<T: Clone + AddAssign<T>> Grid<T> where T: Mul<T, Output = T> {
-    /// Upstream addScaled(a, factor) (gridScaledAdd; note upstream
-    /// Grid::addScaled passes T factor despite the Real comment).
     pub fn add_scaled(&mut self, a: &Grid<T>, factor: T) { assert_eq!(a.len(), self.len(), "Grid::addScaled size mismatch"); for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c += factor.clone() * o.clone(); } }
 }
 
@@ -252,11 +192,8 @@ fn total_cells(size: Vec3i) -> usize {
         .expect("grid size overflow")
 }
 
-/// Upstream PYTHON alias Grid<Real>.
 pub type RealGrid = Grid<Real>;
-/// Upstream PYTHON alias Grid<int>.
 pub type IntGrid = Grid<i32>;
-/// Upstream PYTHON alias Grid<Vec3>.
 pub type VecGrid = Grid<Vec3>;
 
 #[cfg(test)]
@@ -266,10 +203,10 @@ mod grid_storage_tests {
         let mut g = RealGrid::new(Vec3i::new(4, 3, 2), true);
         assert_eq!(g.len(), 24);
         assert_eq!(g.get_grid_type(), GridType::TypeReal.as_i32());
-        assert_eq!(g.get_dx(), 0.25); // Deref to GridBase
+        assert_eq!(g.get_dx(), 0.25);
         g.set(1, 2, 1, 7.5);
         assert_eq!(*g.get(1, 2, 1), 7.5);
-        assert_eq!(g[21], 7.5); // x fastest: 1 + 4*2 + 12*1
+        assert_eq!(g[21], 7.5);
         assert_eq!(g[(1, 2, 1)], 7.5);
         *g.get_pos_mut(Vec3i::new(0, 0, 0)) = 1.0;
         assert_eq!(g[0], 1.0);
@@ -310,43 +247,31 @@ mod grid_storage_tests {
         assert_eq!(*g.get(1, 0, 0), 2.0);
     }
 }
-// ---------------------------------------------------------------------------
-// Part 5c: Grid<T> compound ops, reductions, boundaries, permute
-// (upstream grid.h tail operators + grid.cpp kernels/methods).
-// Deferred: MACGrid (5d), FlagGrid incl. countCells/getGridAvg (5e),
-// getComponent/setComponent + MAC/levelset copies (with MAC/levelset),
-// printGrid / I/O (later steps).
-// ---------------------------------------------------------------------------
 
 use crate::general::SafeDivide;
 use crate::kernel;
 use crate::vectorbase::{clamp_vec3, norm as vec_norm, norm_square};
 
-/// Upstream stomp(T): cell below threshold -> 0 (componentwise for Vec3).
 pub trait StompCell: Sized + Default + Clone { fn stomp(&mut self, th: &Self); }
 impl StompCell for Real { fn stomp(&mut self, th: &Self) { if *self < *th { *self = 0.0; } } }
 impl StompCell for i32 { fn stomp(&mut self, th: &Self) { if *self < *th { *self = 0; } } }
 impl StompCell for Vec3 { fn stomp(&mut self, th: &Self) { if self.x < th.x { self.x = 0.0; } if self.y < th.y { self.y = 0.0; } if self.z < th.z { self.z = 0.0; } } }
 
-/// Per-cell norms for L1/L2 (upstream norm/normSquare compat overloads).
 pub trait GridNormCell: Clone { fn l1_part(&self) -> f64; fn l2_part(&self) -> f64; }
 impl GridNormCell for Real { fn l1_part(&self) -> f64 { (*self as f64).abs() } fn l2_part(&self) -> f64 { let v = *self as f64; v * v } }
 impl GridNormCell for i32 { fn l1_part(&self) -> f64 { (*self as f64).abs() } fn l2_part(&self) -> f64 { let v = *self as f64; v * v } }
 impl GridNormCell for Vec3 { fn l1_part(&self) -> f64 { vec_norm(*self) as f64 } fn l2_part(&self) -> f64 { norm_square(*self) as f64 } }
 
 impl<T: Clone + SafeDivide> Grid<T> {
-    /// Upstream safeDivide(a): cellwise safeDivide (b!=0 ? a/b : a).
     pub fn safe_divide(&mut self, a: &Grid<T>) {
         assert_eq!(a.len(), self.len(), "Grid::safeDivide size mismatch");
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = (*c).safe_divide(*o); }
     }
 }
 impl<T: StompCell> Grid<T> {
-    /// Upstream stomp(threshold) (knGridStomp).
     pub fn stomp(&mut self, th: &T) { for c in self.data.iter_mut() { c.stomp(th); } }
 }
 impl<T: GridNormCell + Clone> Grid<T> {
-    /// Upstream getL1(bnd=0) over FOR_IJKT_BND cells.
     pub fn get_l1(&self, bnd: i32) -> Real {
         let mut accu = 0f64;
         for (i, j, k) in kernel::for_ijk_bnd(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d(), bnd) {
@@ -354,7 +279,6 @@ impl<T: GridNormCell + Clone> Grid<T> {
         }
         accu as Real
     }
-    /// Upstream getL2(bnd=0) (sqrt of summed normSquare).
     pub fn get_l2(&self, bnd: i32) -> Real {
         let mut accu = 0f64;
         for (i, j, k) in kernel::for_ijk_bnd(self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d(), bnd) {
@@ -364,7 +288,6 @@ impl<T: GridNormCell + Clone> Grid<T> {
     }
 }
 impl<T: Clone> Grid<T> {
-    /// Upstream setBound(value, boundaryWidth=1) Dirichlet (knSetBoundary).
     pub fn set_bound(&mut self, value: T, w: i32) {
         let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -372,8 +295,6 @@ impl<T: Clone> Grid<T> {
             if bnd { self.set(i, j, k, value.clone()); }
         }
     }
-    /// Upstream setBoundNeumann(boundaryWidth=1) (knSetBoundaryNeumann),
-    /// sequential in the same ascending i/j/k order as the C++ kernel.
     pub fn set_bound_neumann(&mut self, w: i32) {
         let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -399,8 +320,6 @@ impl<T: Clone> Grid<T> {
             out.set(pick(a0, i, j, k), pick(a1, i, j, k), pick(a2, i, j, k), v);
         }
     }
-    /// Upstream permuteAxes(a0,a1,a2): invalid axes silently no-op upstream
-    /// (kept); non-cubic grid -> Err (upstream assertMsg "Grid must be cubic!").
     pub fn permute_axes(&mut self, a0: i32, a1: i32, a2: i32) -> Result<(), Error> {
         if !Self::axes_valid(a0, a1, a2) { return Ok(()); }
         let s = self.get_size();
@@ -411,7 +330,6 @@ impl<T: Clone> Grid<T> {
         std::mem::swap(&mut self.data, &mut tmp.data);
         Ok(())
     }
-    /// Upstream permuteAxesCopyToGrid(a0,a1,a2,out).
     pub fn permute_axes_copy_to_grid(&self, a0: i32, a1: i32, a2: i32, out: &mut Grid<T>) -> Result<(), Error> {
         if !Self::axes_valid(a0, a1, a2) { return Ok(()); }
         if self.get_grid_type() != out.get_grid_type() {
@@ -428,22 +346,17 @@ impl<T: Clone> Grid<T> {
 }
 
 impl Grid<Real> {
-    /// Upstream Grid<Real>::clamp(min,max).
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = crate::general::clamp(*c, min, max); } }
-    /// Upstream join (knJoinReal).
     pub fn join(&mut self, a: &Grid<Real>, keep_max: bool) {
         assert_eq!(a.len(), self.len(), "join size mismatch");
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = if keep_max { (*c).max(*o) } else { (*c).min(*o) }; }
     }
-    /// Upstream getMax/getMin/getMaxAbs (Comp kernels; empty = +/-Real::MAX).
     pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
     pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
 }
 impl Grid<i32> {
-    /// Upstream Grid<int>::clamp (T(min), T(max) truncation).
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = crate::general::clamp(*c, min as i32, max as i32); } }
-    /// Upstream join (knJoinInt).
     pub fn join(&mut self, a: &Grid<i32>, keep_max: bool) {
         assert_eq!(a.len(), self.len(), "join size mismatch");
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = if keep_max { (*c).max(*o) } else { (*c).min(*o) }; }
@@ -453,10 +366,7 @@ impl Grid<i32> {
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
 }
 impl Grid<Vec3> {
-    /// Upstream Grid<Vec3>::clamp (componentwise via splat T(min)/T(max)).
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = clamp_vec3(*c, Vec3::splat(min), Vec3::splat(max)); } }
-    /// Upstream join (knJoinVec) — faithful: the C++ kernel assigns the
-    /// winning normSquare (a Real) to the Vec3 cell, i.e. splat. Upstream bug.
     pub fn join(&mut self, a: &Grid<Vec3>, keep_max: bool) {
         assert_eq!(a.len(), self.len(), "join size mismatch");
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) {
@@ -464,13 +374,11 @@ impl Grid<Vec3> {
             *c = Vec3::splat(if keep_max { a1.max(b1) } else { a1.min(b1) });
         }
     }
-    /// Upstream getMax: sqrt(max normSquare).
     pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-f32::MAX, f32::max).sqrt() }
     pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(f32::MAX, f32::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
 }
 
-/// Upstream gridMaxDiff (max |a-b| over all cells).
 pub fn grid_max_diff(g1: &Grid<Real>, g2: &Grid<Real>) -> Real {
     let mut m = 0f64;
     for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
@@ -478,7 +386,6 @@ pub fn grid_max_diff(g1: &Grid<Real>, g2: &Grid<Real>) -> Real {
     }
     m as Real
 }
-/// Upstream gridMaxDiffInt.
 pub fn grid_max_diff_int(g1: &Grid<i32>, g2: &Grid<i32>) -> Real {
     let mut m = 0f64;
     for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
@@ -486,7 +393,6 @@ pub fn grid_max_diff_int(g1: &Grid<i32>, g2: &Grid<i32>) -> Real {
     }
     m as Real
 }
-/// Upstream gridMaxDiffVec3 (per-cell sum of |component diffs|, then max).
 pub fn grid_max_diff_vec3(g1: &Grid<Vec3>, g2: &Grid<Vec3>) -> Real {
     let mut m = 0f64;
     for (i, j, k) in kernel::for_ijk(g1.get_size_x(), g1.get_size_y(), g1.get_size_z(), g1.is_3d()) {
@@ -497,9 +403,6 @@ pub fn grid_max_diff_vec3(g1: &Grid<Vec3>, g2: &Grid<Vec3>) -> Real {
     m as Real
 }
 
-// Compound assignment operators (upstream grid.h operator+=/-=/...= ).
-// Deviation: scalar /= divides directly (upstream multiplies by 1/a,
-// which for int scalars truncates to 0 — not reproduced).
 impl<T: Clone + AddAssign<T>> std::ops::AddAssign<Grid<T>> for Grid<T> { fn add_assign(&mut self, o: Grid<T>) { self.add(&o); } }
 impl<T: Clone + SubAssign<T>> std::ops::SubAssign<Grid<T>> for Grid<T> { fn sub_assign(&mut self, o: Grid<T>) { self.sub(&o); } }
 impl<T: Clone + MulAssign<T>> std::ops::MulAssign<Grid<T>> for Grid<T> { fn mul_assign(&mut self, o: Grid<T>) { self.mult(&o); } }
@@ -542,7 +445,7 @@ mod grid_ops_tests {
         let mut va = VecGrid::new(Vec3i::new(2, 1, 1), false);
         va.set(0, 0, 0, Vec3::new(3.0, 4.0, 0.0)); va.set(1, 0, 0, Vec3::new(1.0, 0.0, 0.0));
         let vb = va.clone(); va.join(&vb, true);
-        assert_eq!(va[0], Vec3::splat(25.0)); // upstream knJoinVec splat bug, faithful
+        assert_eq!(va[0], Vec3::splat(25.0));
         let mut vv = VecGrid::new(Vec3i::new(2, 1, 1), false);
         vv.set(0, 0, 0, Vec3::new(3.0, 4.0, 0.0)); vv.set(1, 0, 0, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(vv.get_max(), 5.0); assert_eq!(vv.get_min(), 1.0);
@@ -598,29 +501,19 @@ mod grid_ops_tests {
         g *= 2.0; assert_eq!(g[0], 10.0);
     }
 }
-// ---------------------------------------------------------------------------
-// Part 5d: MACGrid + interpolated access + MAC<->Vec3 copies
-// (upstream MACGrid in grid.h, kn* kernels + copy/resample in grid.cpp).
-// Rust has no override: MAC interpolation is mac_get_interpolated*.
-// Levelset copies deferred to the levelset step.
-// ---------------------------------------------------------------------------
 
 use crate::interpol::{self, CubicCell, InterpCell};
 
 impl<T: Clone + InterpCell> Grid<T> {
-    /// Upstream getInterpolated(pos) (cell-centered trilinear).
     pub fn get_interpolated(&self, pos: Vec3) -> T {
         interpol::interpol(self.data(), self.get_size(), self.get_stride_z() as i32, pos)
     }
-    /// Upstream setInterpolated(pos, val, sumBuffer).
     pub fn set_interpolated(&mut self, pos: Vec3, val: T, sum: &mut Grid<Real>) {
         let (size, z) = (self.get_size(), self.get_stride_z() as i32);
         interpol::set_interpol(&mut self.data, size, z, pos, val, &mut sum.data);
     }
 }
 impl<T: Clone + CubicCell> Grid<T> {
-    /// Upstream getInterpolatedHi(pos, order): 1=linear, 2=cubic,
-    /// other -> Err (upstream assertMsg "Unknown interpolation order").
     pub fn get_interpolated_hi(&self, pos: Vec3, order: i32) -> Result<T, Error> {
         let (size, z) = (self.get_size(), self.get_stride_z() as i32);
         match order {
@@ -631,18 +524,15 @@ impl<T: Clone + CubicCell> Grid<T> {
     }
 }
 
-/// Upstream PYTHON class MACGrid : public Grid<Vec3> (type TypeMAC|TypeVec3).
 pub type MACGrid = Grid<Vec3>;
 
 impl Grid<Vec3> {
-    /// Upstream MACGrid(parent, show) constructor (type marker 12).
     pub fn mac_new(size: Vec3i, is_3d: bool) -> Self {
         let mut g = Self::new(size, is_3d);
         g.base_mut().set_type(TYPE_MAC_VEC3);
         g
     }
     fn at(&self, idx: IndexInt) -> Vec3 { self.data()[idx as usize] }
-    /// Upstream getCentered(i,j,k).
     pub fn get_centered(&self, i: i32, j: i32, k: i32) -> Vec3 {
         let idx = self.base.index(i, j, k);
         let mut v = Vec3::new(0.5 * (self.at(idx).x + self.at(idx + 1).x), 0.5 * (self.at(idx).y + self.at(idx + self.get_size_x() as IndexInt).y), 0.0);
@@ -650,7 +540,6 @@ impl Grid<Vec3> {
         v
     }
     pub fn get_centered_pos(&self, pos: Vec3i) -> Vec3 { self.get_centered(pos.x, pos.y, pos.z) }
-    /// Upstream getAtMACX(i,j,k).
     pub fn get_at_mac_x(&self, i: i32, j: i32, k: i32) -> Vec3 {
         let idx = self.base.index(i, j, k);
         let sx = self.get_size_x() as IndexInt;
@@ -658,7 +547,6 @@ impl Grid<Vec3> {
         if self.is_3d() { let sz = self.get_stride_z(); v.z = 0.25 * (self.at(idx).z + self.at(idx - 1).z + self.at(idx + sz).z + self.at(idx + sz - 1).z); }
         v
     }
-    /// Upstream getAtMACY(i,j,k).
     pub fn get_at_mac_y(&self, i: i32, j: i32, k: i32) -> Vec3 {
         let idx = self.base.index(i, j, k);
         let sx = self.get_size_x() as IndexInt;
@@ -666,7 +554,6 @@ impl Grid<Vec3> {
         if self.is_3d() { let sz = self.get_stride_z(); v.z = 0.25 * (self.at(idx).z + self.at(idx - sx).z + self.at(idx + sz).z + self.at(idx + sz - sx).z); }
         v
     }
-    /// Upstream getAtMACZ(i,j,k) (all components always computed).
     pub fn get_at_mac_z(&self, i: i32, j: i32, k: i32) -> Vec3 {
         let idx = self.base.index(i, j, k);
         let (sx, sz) = (self.get_size_x() as IndexInt, self.get_stride_z());
@@ -675,16 +562,13 @@ impl Grid<Vec3> {
             0.25 * (self.at(idx).y + self.at(idx - sz).y + self.at(idx + sx).y + self.at(idx + sx - sz).y),
             self.at(idx).z)
     }
-    /// Upstream MACGrid::getInterpolated (interpolMAC; named mac_* in Rust).
     pub fn mac_get_interpolated(&self, pos: Vec3) -> Vec3 {
         interpol::interpol_mac(self.data(), self.get_size(), self.get_stride_z() as i32, pos)
     }
-    /// Upstream MACGrid::setInterpolated (setInterpolMAC).
     pub fn mac_set_interpolated(&mut self, pos: Vec3, val: Vec3, sum: &mut [Vec3]) {
         let (size, z) = (self.get_size(), self.get_stride_z() as i32);
         interpol::set_interpol_mac(&mut self.data, size, z, pos, val, sum);
     }
-    /// Upstream getInterpolatedHi for MAC (order 1 linear / 2 cubic).
     pub fn mac_get_interpolated_hi(&self, pos: Vec3, order: i32) -> Result<Vec3, Error> {
         let (size, z) = (self.get_size(), self.get_stride_z() as i32);
         match order {
@@ -693,7 +577,6 @@ impl Grid<Vec3> {
             _ => Err(Error::new(format!("Unknown interpolation order {}", order))),
         }
     }
-    /// Upstream getInterpolatedComponent<comp> Hi (order 1 linear, 2 cubic).
     pub fn mac_get_interpolated_component(&self, comp: usize, pos: Vec3, order: i32) -> Result<Real, Error> {
         match order {
             1 => Ok(interpol::interpol_component(self.data(), self.get_size(), self.get_stride_z() as i32, pos, comp)),
@@ -701,7 +584,6 @@ impl Grid<Vec3> {
             _ => Err(Error::new(format!("Unknown interpolation order {}", order))),
         }
     }
-    /// Upstream setBoundMAC(value, boundaryWidth, normalOnly=false).
     pub fn set_bound_mac(&mut self, value: Vec3, w: i32, normal_only: bool) {
         let (sx, sy, sz, is3) = (self.get_size_x(), self.get_size_y(), self.get_size_z(), self.is_3d());
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -719,7 +601,6 @@ impl Grid<Vec3> {
     }
 }
 
-/// Upstream copyMacToVec3 / convertMacToVec3 (deprecated alias, debMsg 1).
 pub fn copy_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
     assert_eq!(source.len(), target.len());
     target.data_mut().clone_from_slice(source.data());
@@ -728,7 +609,6 @@ pub fn convert_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
     crate::deb_msg!(1, "Deprecated - do not use convertMacToVec3... use copyMacToVec3 instead");
     copy_mac_to_vec3(source, target);
 }
-/// Upstream resampleVec3ToMac (bnd=1 kernel; boundary cells untouched).
 pub fn resample_vec3_to_mac(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
     let is3 = target.is_3d();
     for (i, j, k) in kernel::for_ijk_bnd(source.get_size_x(), source.get_size_y(), source.get_size_z(), is3, 1) {
@@ -739,20 +619,17 @@ pub fn resample_vec3_to_mac(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
         if is3 { cell.z = 0.5 * (source.get(i, j, k - 1).z + c.z); }
     }
 }
-/// Upstream resampleMacToVec3 (bnd=1, getCentered).
 pub fn resample_mac_to_vec3(source: &Grid<Vec3>, target: &mut Grid<Vec3>) {
     for (i, j, k) in kernel::for_ijk_bnd(source.get_size_x(), source.get_size_y(), source.get_size_z(), source.is_3d(), 1) {
         let v = source.get_centered(i, j, k);
         target.set(i, j, k, v);
     }
 }
-/// Upstream copyVec3ToReal.
 pub fn copy_vec3_to_real(source: &Grid<Vec3>, tx: &mut Grid<Real>, ty: &mut Grid<Real>, tz: &mut Grid<Real>) {
     for (c, o) in tx.data_mut().iter_mut().zip(source.data().iter()) { *c = o.x; }
     for (c, o) in ty.data_mut().iter_mut().zip(source.data().iter()) { *c = o.y; }
     for (c, o) in tz.data_mut().iter_mut().zip(source.data().iter()) { *c = o.z; }
 }
-/// Upstream copyRealToVec3.
 pub fn copy_real_to_vec3(sx: &Grid<Real>, sy: &Grid<Real>, sz: &Grid<Real>, target: &mut Grid<Vec3>) {
     for (i, (x, y)) in sx.data().iter().zip(sy.data().iter()).enumerate() {
         target.data_mut()[i] = Vec3::new(*x, *y, sz.data()[i]);
@@ -816,7 +693,7 @@ mod mac_tests {
         let mut mac = Grid::mac_new(Vec3i::new(4, 4, 4), true);
         resample_vec3_to_mac(&src, &mut mac);
         let cell = mac[(2, 1, 1)];
-        assert!((cell.x - 1.5).abs() < 1e-6, "{cell}"); // 0.5*(src(1,1,1).x + src(2,1,1).x)
+        assert!((cell.x - 1.5).abs() < 1e-6, "{cell}"); 
         let mut cp = Grid::<Vec3>::new(Vec3i::new(4, 4, 4), true);
         copy_mac_to_vec3(&src, &mut cp);
         assert_eq!(cp.data(), src.data());
@@ -828,12 +705,7 @@ mod mac_tests {
         assert_eq!(back.data(), src.data());
     }
 }
-// ---------------------------------------------------------------------------
-// Part 5e: FlagGrid (upstream FlagGrid in grid.h/.cpp).
-// Deferred: updateFromLevelset (levelset step 10).
-// ---------------------------------------------------------------------------
 
-/// Upstream FlagGrid::CellType values.
 pub mod cell_type {
     pub const TYPE_NONE: i32 = 0;
     pub const TYPE_FLUID: i32 = 1;
@@ -843,23 +715,18 @@ pub mod cell_type {
     pub const TYPE_OUTFLOW: i32 = 16;
     pub const TYPE_OPEN: i32 = 32;
     pub const TYPE_STICK: i32 = 64;
-    /// Internal, for fast marching.
     pub const TYPE_RESERVED: i32 = 256;
 }
 use cell_type::*;
 
-/// Upstream PYTHON class FlagGrid : public Grid<int> (type TypeFlags|TypeInt).
 pub type FlagGrid = Grid<i32>;
 
 impl Grid<i32> {
-    /// Upstream FlagGrid(parent, dim=3, show) (type marker 34; the C++
-    /// dim argument is unused there — dimensionality comes from the solver).
     pub fn flag_new(size: Vec3i, is_3d: bool) -> Self {
         let mut g = Self::new(size, is_3d);
         g.base_mut().set_type(TYPE_FLAGS_INT);
         g
     }
-    /// Upstream getAt(pos) (truncating cast).
     pub fn get_at(&self, pos: Vec3) -> i32 { *self.get(pos.x as i32, pos.y as i32, pos.z as i32) }
 
     pub fn is_obstacle_idx(&self, idx: IndexInt) -> bool { self.get_idx(idx) & TYPE_OBSTACLE != 0 }
@@ -891,13 +758,11 @@ impl Grid<i32> {
     pub fn is_stick_pos(&self, p: Vec3i) -> bool { self.is_stick(p.x, p.y, p.z) }
     pub fn is_stick_at(&self, p: Vec3) -> bool { self.get_at(p) & TYPE_STICK != 0 }
 
-    /// Upstream InitMinXWall(w, phiWalls): phi = min(i-w-0.5, phi).
     pub fn init_min_x_wall(&self, w: i32, phi: &mut Grid<Real>) {
         for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
             let v = (i as Real - w as Real - 0.5).min(*phi.get(i, j, k)); phi.set(i, j, k, v);
         }
     }
-    /// Upstream InitMaxXWall: phi = min(sx-i-1.5-w, phi).
     pub fn init_max_x_wall(&self, w: i32, phi: &mut Grid<Real>) {
         let sx = self.get_size_x();
         for (i, j, k) in kernel::for_ijk(phi.get_size_x(), phi.get_size_y(), phi.get_size_z(), phi.is_3d()) {
@@ -927,8 +792,6 @@ impl Grid<i32> {
         }
     }
 
-    /// Upstream initDomain(boundaryWidth, wall="xXyYzZ", open/inflow/outflow, phiWalls).
-    /// Per direction scan order upstream: open > inflow > outflow > wall.
     pub fn init_domain(&mut self, w: i32, wall_in: &str, open_in: &str, inflow_in: &str, outflow_in: &str, phi_walls: Option<&mut Grid<Real>>) {
         let pad = |s: &str| { let mut v: Vec<char> = s.chars().collect(); v.extend(std::iter::repeat(' ').take(6)); v };
         let (wall, open, inflow, outflow) = (pad(wall_in), pad(open_in), pad(inflow_in), pad(outflow_in));
@@ -963,7 +826,6 @@ impl Grid<i32> {
         self.init_boundaries(w, &types);
     }
 
-    /// Upstream initBoundaries(w, types[6]) (sequential overwrites x-,x+,y-,y+,z-,z+).
     pub fn init_boundaries(&mut self, w: i32, types: &[i32; 6]) {
         let (sx, sy, sz) = (self.get_size_x(), self.get_size_y(), self.get_size_z());
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, self.is_3d()) {
@@ -979,7 +841,6 @@ impl Grid<i32> {
         }
     }
 
-    /// Upstream fillGrid(type=TypeFluid).
     pub fn fill_grid(&mut self, ty: i32) {
         for c in self.data.iter_mut() {
             if *c & TYPE_OBSTACLE == 0 && *c & TYPE_INFLOW == 0 && *c & TYPE_OUTFLOW == 0 && *c & TYPE_OPEN == 0 {
@@ -988,8 +849,6 @@ impl Grid<i32> {
         }
     }
 
-    /// Upstream countCells(flag, bnd=0, mask=NULL): counts cells with any
-    /// flag bit set; optional Real mask (1.0 where matched, else 0.0).
     pub fn count_cells(&self, flag: i32, bnd: i32, mask: Option<&mut Grid<Real>>) -> i32 {
         let mut cnt = 0i32;
         let mut mask = mask;
@@ -1005,8 +864,6 @@ impl Grid<i32> {
     }
 }
 
-/// Upstream isIsolatedFluidCell(idx, flags) (border cells walk out of
-/// bounds upstream; checked indexing panics here instead of C++ UB).
 pub fn is_isolated_fluid_cell(idx: IndexInt, flags: &FlagGrid) -> bool {
     if !flags.is_fluid_idx(idx) { return false; }
     if flags.is_fluid_idx(idx - flags.get_stride_x()) { return false; }
@@ -1019,7 +876,6 @@ pub fn is_isolated_fluid_cell(idx: IndexInt, flags: &FlagGrid) -> bool {
     true
 }
 
-/// Upstream markIsolatedFluidCell(flags, mark).
 pub fn mark_isolated_fluid_cell(flags: &mut FlagGrid, mark: i32) {
     let n = flags.len();
     for idx in 0..n as IndexInt {
@@ -1027,8 +883,6 @@ pub fn mark_isolated_fluid_cell(flags: &mut FlagGrid, mark: i32) {
     }
 }
 
-/// Upstream getGridAvg(source, flags=NULL): mean over fluid cells if flags
-/// given, else all cells; -1 when there are no cells (upstream).
 pub fn get_grid_avg(source: &Grid<Real>, flags: Option<&FlagGrid>) -> Real {
     let mut sum = 0f64;
     let mut cells = 0f64;
@@ -1045,7 +899,6 @@ pub fn get_grid_avg(source: &Grid<Real>, flags: Option<&FlagGrid>) -> Real {
     if cells > 0.0 { (sum / cells) as Real } else { -1.0 }
 }
 
-/// Upstream copyMACData(source, target, flags, flag, bnd) (grid.cpp).
 pub fn copy_mac_data(source: &Grid<Vec3>, target: &mut Grid<Vec3>, flags: &FlagGrid, flag: i32, bnd: i32) -> Result<(), Error> {
     if source.get_size() != target.get_size() {
         return Err(Error::new(format!("different grid resolutions {} vs {}", source.get_size(), target.get_size())));
@@ -1076,7 +929,7 @@ mod flag_tests {
         let mut phi = RealGrid::new(Vec3i::new(5, 5, 5), true);
         g.init_domain(1, "xXyYzZ", "", "", "", Some(&mut phi));
         assert!(g.is_obstacle(0, 2, 2)); assert!(g.is_obstacle(4, 2, 2)); assert!(g.is_obstacle(2, 2, 4));
-        assert!(g.is_obstacle(2, 2, 3)); // 3 >= 5-1-1 -> z-max boundary
+        assert!(g.is_obstacle(2, 2, 3));
         assert!(!g.is_obstacle(2, 2, 2));
         assert!((phi[(2, 2, 2)] - 0.5).abs() < 1e-6, "{}", phi[(2, 2, 2)]);
         let mut g2 = Grid::flag_new(Vec3i::new(5, 5, 5), true);
@@ -1156,7 +1009,7 @@ mod tests {
         let g = GridBase::new(Vec3i::new(4, 3, 2), true);
         assert!(g.is_in_bounds(Vec3i::new(3, 2, 1)));
         assert!(!g.is_in_bounds(Vec3i::new(4, 0, 0)));
-        assert!(!g.is_in_bounds_bnd(Vec3i::new(1, 1, 1), 1)); // z range 1..1 empty for size_z=2
+        assert!(!g.is_in_bounds_bnd(Vec3i::new(1, 1, 1), 1));
         let gb = GridBase::new(Vec3i::new(5, 5, 5), true);
         assert!(gb.is_in_bounds_bnd(Vec3i::new(1, 1, 1), 1));
         assert!(!g.is_in_bounds_bnd(Vec3i::new(0, 1, 1), 1));
@@ -1167,7 +1020,7 @@ mod tests {
         assert!(g.check_index_flat(23).is_ok()); assert!(g.check_index_flat(24).is_err());
         let g2 = GridBase::new(Vec3i::new(4, 3, 1), false);
         assert!(g2.is_in_bounds_bnd(Vec3i::new(1, 1, 0), 1));
-        assert!(!g2.is_in_bounds_bnd(Vec3i::new(1, 1, 1), 1)); // 2D: z must be 0
+        assert!(!g2.is_in_bounds_bnd(Vec3i::new(1, 1, 1), 1));
         assert!(g2.is_in_bounds_vec3(Vec3::new(1.9, 1.2, 0.0), 1));
         assert!(g2.is_in_bounds_4d(1, 1, 0, 0, 1)); assert!(!g2.is_in_bounds_4d(1, 1, 0, 1, 1));
     }

@@ -1,11 +1,3 @@
-//! Port of upstream source/plugin/surfaceturbulence.cpp.
-//! Deviations: upstream namespace globals (params, accel grids, temps,
-//! frameCount) become SurfaceTurbulenceState fields; chrono prints
-//! dropped; neighbor queries guard against stale accel indices
-//! (upstream reads out-of-bounds there); debugCheckParts returns Err
-//! instead of exit(1); pdata vectors grown on demand (upstream relies
-//! on registered pdata auto-resize). computeSurfaceWaveNormal keeps
-//! the upstream vx/vy (not t1/t2) bug.
 
 use crate::general::{clamp as scalar_clamp, Error};
 use crate::grid::FlagGrid;
@@ -18,7 +10,6 @@ fn ensure_len<T: Default>(pd: &mut ParticleDataImpl<T>, idx: usize) {
     while pd.data.len() <= idx { pd.data.push(T::default()); }
 }
 
-/// Upstream struct SurfaceTurbulenceParameters.
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceTurbulenceParams {
     pub res: i32,
@@ -58,7 +49,6 @@ impl Default for SurfaceTurbulenceParams {
     }
 }
 
-/// Upstream struct ParticleAccelGrid.
 #[derive(Clone)]
 pub struct ParticleAccelGrid {
     pub res: i32,
@@ -100,8 +90,6 @@ impl ParticleAccelGrid {
 }
 impl Default for ParticleAccelGrid { fn default() -> Self { Self::new() } }
 
-/// Neighbor ids in accel cells overlapping [center-radius, center+radius]
-/// (upstream LOOP_NEIGHBORS_BEGIN ranges, in i/j/k ascending order).
 pub fn neighbor_ids(accel: &ParticleAccelGrid, domain_res: i32, center: Vec3, radius: Real) -> Vec<i32> {
     let mut out = Vec::new();
     if accel.res <= 0 { return out; }
@@ -126,7 +114,6 @@ pub fn neighbor_ids(accel: &ParticleAccelGrid, domain_res: i32, center: Vec3, ra
     out
 }
 
-/// Upstream LOOP_GHOSTS_POS_BEGIN expansion.
 pub fn ghost_positions(p: &SurfaceTurbulenceParams, pos: Vec3, radius: Real) -> Vec<Vec3> {
     let mut out = Vec::new();
     let mut flag = -1i32;
@@ -157,7 +144,6 @@ pub fn ghost_positions(p: &SurfaceTurbulenceParams, pos: Vec3, radius: Real) -> 
     out
 }
 
-/// Upstream LOOP_GHOSTS_POS_NORMAL_BEGIN expansion.
 pub fn ghost_positions_normals(p: &SurfaceTurbulenceParams, pos: Vec3, normal: Vec3, radius: Real) -> Vec<(Vec3, Vec3)> {
     let mut out = Vec::new();
     let mut flag = -1i32;
@@ -188,43 +174,34 @@ pub fn ghost_positions_normals(p: &SurfaceTurbulenceParams, pos: Vec3, normal: V
     out
 }
 
-/// Upstream triangularWeight.
 pub fn triangular_weight(distance: Real, radius: Real) -> Real { 1.0 - distance / radius }
-/// Upstream exponentialWeight.
 pub fn exponential_weight(distance: Real, radius: Real, falloff: Real) -> Real {
     if distance > radius { return 0.0; }
     let tmp = distance / radius;
     (-falloff * tmp * tmp).exp()
 }
-/// Upstream weightKernelAdvection.
 pub fn weight_kernel_advection(p: &SurfaceTurbulenceParams, distance: Real) -> Real {
     if distance > 2.0 * p.outer_radius { 0.0 } else { triangular_weight(distance, 2.0 * p.outer_radius) }
 }
-/// Upstream weightKernelCoarseDensity.
 pub fn weight_kernel_coarse_density(p: &SurfaceTurbulenceParams, distance: Real) -> Real {
     exponential_weight(distance, p.outer_radius, 2.0)
 }
-/// Upstream weightSurfaceNormal.
 pub fn weight_surface_normal(p: &SurfaceTurbulenceParams, distance: Real) -> Real {
     if distance > p.normal_radius { 0.0 } else { triangular_weight(distance, p.normal_radius) }
 }
-/// Upstream weightSurfaceTangent.
 pub fn weight_surface_tangent(p: &SurfaceTurbulenceParams, distance: Real) -> Real {
     if distance > p.tangent_radius { 0.0 } else { triangular_weight(distance, p.tangent_radius) }
 }
 
-/// Upstream isInDomain.
 pub fn is_in_domain(p: &SurfaceTurbulenceParams, pos: Vec3) -> bool {
     p.bnd_xm <= pos.x && pos.x <= p.bnd_xp && p.bnd_ym <= pos.y && pos.y <= p.bnd_yp && p.bnd_zm <= pos.z && pos.z <= p.bnd_zp
 }
 
-/// Upstream smoothstep.
 pub fn smoothstep(edge_left: Real, edge_right: Real, val: Real) -> Real {
     let x = scalar_clamp((val - edge_left) / (edge_right - edge_left), 0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Upstream globals bundled into one state.
 #[derive(Clone)]
 pub struct SurfaceTurbulenceState {
     pub params: SurfaceTurbulenceParams,
@@ -272,7 +249,6 @@ impl SurfaceTurbulenceState {
     }
 }
 
-/// Upstream initFines.
 pub fn init_fines(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, surf: &mut BasicParticleSystem, flags: &FlagGrid) {
     let p = &state.params;
     let discretization = (core::f32::consts::PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
@@ -319,7 +295,6 @@ pub fn init_fines(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, 
     }
 }
 
-/// Upstream advectSurfacePoints kernel (pts).
 pub fn advect_surface_points(state: &SurfaceTurbulenceState, surf: &mut BasicParticleSystem, coarse: &BasicParticleSystem, prev_pos: &ParticleDataImpl<Vec3>) {
     let p = &state.params;
     for idx in 0..surf.size() {
@@ -347,7 +322,6 @@ pub fn advect_surface_points(state: &SurfaceTurbulenceState, surf: &mut BasicPar
     }
 }
 
-/// Upstream computeConstraintLevel.
 pub fn compute_constraint_level(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, pos: Vec3) -> Real {
     let p = &state.params;
     let mut lvl = 0.0f32;
@@ -360,7 +334,6 @@ pub fn compute_constraint_level(state: &SurfaceTurbulenceState, coarse: &BasicPa
     ((-lvl.ln() / p.constraint_a).sqrt() - p.inner_radius) / (p.outer_radius - p.inner_radius)
 }
 
-/// Upstream computeConstraintGradient.
 pub fn compute_constraint_gradient(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, pos: Vec3) -> Vec3 {
     let p = &state.params;
     let mut gradient = Vec3::ZERO;
@@ -407,7 +380,6 @@ fn fit_abc(s: &[Real; 9], det: Real) -> Vec3 {
     )
 }
 
-/// Upstream computeSurfaceNormals kernel (pts).
 pub fn compute_surface_normals(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, coarse: &BasicParticleSystem, normals: &mut ParticleDataImpl<Vec3>) {
     let p = &state.params;
     for idx in 0..surf.size() as usize {
@@ -439,7 +411,6 @@ pub fn compute_surface_normals(state: &SurfaceTurbulenceState, surf: &BasicParti
     }
 }
 
-/// Upstream computeAveragedNormals kernel (pts).
 pub fn compute_averaged_normals(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -456,7 +427,6 @@ pub fn compute_averaged_normals(state: &mut SurfaceTurbulenceState, surf: &Basic
         state.temp_surface_vec3[idx] = normalized(new_normal);
     }
 }
-/// Upstream assignNormals kernel (pts).
 pub fn assign_normals(state: &SurfaceTurbulenceState, normals: &mut ParticleDataImpl<Vec3>, surf_size: i64) {
     for idx in 0..surf_size as usize {
         ensure_len(normals, idx);
@@ -466,14 +436,12 @@ pub fn assign_normals(state: &SurfaceTurbulenceState, normals: &mut ParticleData
     }
 }
 
-/// Upstream smoothSurfaceNormals.
 pub fn smooth_surface_normals(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &mut ParticleDataImpl<Vec3>) {
     state.temp_surface_vec3.resize(surf.size() as usize, Vec3::ZERO);
     compute_averaged_normals(state, surf, normals);
     assign_normals(state, normals, surf.size());
 }
 
-/// Upstream addDeleteSurfacePoints.
 pub fn add_delete_surface_points(state: &SurfaceTurbulenceState, surf: &mut BasicParticleSystem, coarse: &BasicParticleSystem) {
     let p = &state.params;
     let fixed_size = surf.size();
@@ -525,7 +493,6 @@ pub fn add_delete_surface_points(state: &SurfaceTurbulenceState, surf: &mut Basi
     surf.insert_buffered_particles();
 }
 
-/// Upstream computeSurfaceDensities kernel (pts).
 pub fn compute_surface_densities(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -544,7 +511,6 @@ pub fn compute_surface_densities(state: &mut SurfaceTurbulenceState, surf: &Basi
     }
 }
 
-/// Upstream computeSurfaceDisplacements kernel (pts).
 pub fn compute_surface_displacements(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -585,7 +551,6 @@ pub fn compute_surface_displacements(state: &mut SurfaceTurbulenceState, surf: &
     }
 }
 
-/// Upstream applySurfaceDisplacements kernel (pts).
 pub fn apply_surface_displacements(state: &SurfaceTurbulenceState, surf: &mut BasicParticleSystem) {
     for idx in 0..surf.size() {
         if (idx as usize) < state.temp_surface_vec3.len() {
@@ -595,7 +560,6 @@ pub fn apply_surface_displacements(state: &SurfaceTurbulenceState, surf: &mut Ba
     }
 }
 
-/// Upstream regularizeSurfacePoints.
 pub fn regularize_surface_points(state: &mut SurfaceTurbulenceState, surf: &mut BasicParticleSystem, normals: &ParticleDataImpl<Vec3>) {
     state.temp_surface_vec3.resize(surf.size() as usize, Vec3::ZERO);
     state.temp_surface_float.resize(surf.size() as usize, 0.0);
@@ -604,7 +568,6 @@ pub fn regularize_surface_points(state: &mut SurfaceTurbulenceState, surf: &mut 
     apply_surface_displacements(state, surf);
 }
 
-/// Upstream constrainSurface kernel (pts).
 pub fn constrain_surface(state: &SurfaceTurbulenceState, surf: &mut BasicParticleSystem, coarse: &BasicParticleSystem) {
     let p = &state.params;
     for idx in 0..surf.size() {
@@ -620,7 +583,6 @@ pub fn constrain_surface(state: &SurfaceTurbulenceState, surf: &mut BasicParticl
     }
 }
 
-/// Upstream interpolateNewWaveData kernel (pts).
 pub fn interpolate_new_wave_data(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, wave_h: &mut ParticleDataImpl<Real>, wave_dt_h: &mut ParticleDataImpl<Real>, wave_seed: &mut ParticleDataImpl<Real>, wave_seed_amp: &mut ParticleDataImpl<Real>) {
     let p = &state.params;
     for idx in 0..surf.size() as usize {
@@ -658,7 +620,6 @@ pub fn interpolate_new_wave_data(state: &SurfaceTurbulenceState, surf: &BasicPar
     }
 }
 
-/// Upstream surfaceMaintenance.
 #[allow(clippy::too_many_arguments)]
 pub fn surface_maintenance(state: &mut SurfaceTurbulenceState, coarse: &BasicParticleSystem, surf: &mut BasicParticleSystem, normals: &mut ParticleDataImpl<Vec3>, wave_h: &mut ParticleDataImpl<Real>, wave_dt_h: &mut ParticleDataImpl<Real>, wave_seed: &mut ParticleDataImpl<Real>, wave_seed_amp: &mut ParticleDataImpl<Real>, nb_iterations: i32) {
     let mut count_iterations = nb_iterations;
@@ -676,7 +637,6 @@ pub fn surface_maintenance(state: &mut SurfaceTurbulenceState, coarse: &BasicPar
     }
 }
 
-/// Upstream addSeed kernel (pts).
 pub fn add_seed(surf: &BasicParticleSystem, wave_h: &mut ParticleDataImpl<Real>, wave_seed: &ParticleDataImpl<Real>) {
     for idx in 0..surf.size() as usize {
         ensure_len(wave_h, idx);
@@ -686,7 +646,6 @@ pub fn add_seed(surf: &BasicParticleSystem, wave_h: &mut ParticleDataImpl<Real>,
     }
 }
 
-/// Upstream computeSurfaceWaveNormal kernel (pts).
 pub fn compute_surface_wave_normal(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>, wave_h: &ParticleDataImpl<Real>) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -714,13 +673,11 @@ pub fn compute_surface_wave_normal(state: &mut SurfaceTurbulenceState, surf: &Ba
             state.temp_surface_vec3[idx] = Vec3::ZERO;
         } else {
             let abc = fit_abc(&s, det);
-            // upstream uses vx/vy (not t1/t2) here — kept faithful
             state.temp_surface_vec3[idx] = -normalized(vx * abc.x + vy * abc.y - Vec3::new(0.0, 0.0, 1.0));
         }
     }
 }
 
-/// Upstream computeSurfaceWaveLaplacians kernel (pts).
 pub fn compute_surface_wave_laplacians(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>, wave_h: &ParticleDataImpl<Real>) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -759,7 +716,6 @@ pub fn compute_surface_wave_laplacians(state: &mut SurfaceTurbulenceState, surf:
     }
 }
 
-/// Upstream evolveWave kernel (pts).
 pub fn evolve_wave(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, wave_h: &mut ParticleDataImpl<Real>, wave_dt_h: &mut ParticleDataImpl<Real>, wave_seed: &ParticleDataImpl<Real>) {
     let p = &state.params;
     for idx in 0..surf.size() as usize {
@@ -777,7 +733,6 @@ pub fn evolve_wave(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, w
     }
 }
 
-/// Upstream computeSurfaceCurvature kernel (pts).
 pub fn compute_surface_curvature(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>) {
     let p = state.params;
     let n = surf.size() as usize;
@@ -806,7 +761,6 @@ pub fn compute_surface_curvature(state: &mut SurfaceTurbulenceState, surf: &Basi
     }
 }
 
-/// Upstream smoothCurvature kernel (pts).
 pub fn smooth_curvature(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, wave_source: &mut ParticleDataImpl<Real>) {
     let p = &state.params;
     for idx in 0..surf.size() as usize {
@@ -825,7 +779,6 @@ pub fn smooth_curvature(state: &SurfaceTurbulenceState, surf: &BasicParticleSyst
     }
 }
 
-/// Upstream seedWaves kernel (pts).
 pub fn seed_waves(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, wave_seed: &mut ParticleDataImpl<Real>, wave_seed_amp: &mut ParticleDataImpl<Real>, wave_source: &mut ParticleDataImpl<Real>) {
     let p = &state.params;
     for idx in 0..surf.size() as usize {
@@ -847,7 +800,6 @@ pub fn seed_waves(state: &SurfaceTurbulenceState, surf: &BasicParticleSystem, wa
     }
 }
 
-/// Upstream surfaceWaves.
 pub fn surface_waves(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSystem, normals: &ParticleDataImpl<Vec3>, wave_h: &mut ParticleDataImpl<Real>, wave_dt_h: &mut ParticleDataImpl<Real>, wave_source: &mut ParticleDataImpl<Real>, wave_seed: &mut ParticleDataImpl<Real>, wave_seed_amp: &mut ParticleDataImpl<Real>) {
     if state.temp_surface_vec3.len() < surf.size() as usize { state.temp_surface_vec3.resize(surf.size() as usize, Vec3::ZERO); }
     if state.temp_surface_float.len() < surf.size() as usize { state.temp_surface_float.resize(surf.size() as usize, 0.0); }
@@ -860,7 +812,6 @@ pub fn surface_waves(state: &mut SurfaceTurbulenceState, surf: &BasicParticleSys
     seed_waves(state, surf, wave_seed, wave_seed_amp, wave_source);
 }
 
-/// Set upstream params and derived values (particleSurfaceTurbulence prologue).
 #[allow(clippy::too_many_arguments)]
 pub fn set_params(state: &mut SurfaceTurbulenceState, res: i32, outer_radius: Real, surface_density: i32, nb_iterations: i32, dt: Real, wave_speed: Real, wave_damping: Real, wave_seed_frequency: Real, wave_max_amplitude: Real, wave_max_frequency: Real, wave_max_seeding_amplitude: Real, thresh_center: Real, thresh_radius: Real, step_ratio: Real) {
     let p = &mut state.params;
@@ -880,7 +831,6 @@ pub fn set_params(state: &mut SurfaceTurbulenceState, res: i32, outer_radius: Re
     p.wave_seed_step_size_ratio_of_max = step_ratio;
     p.inner_radius = outer_radius / 2.0;
     p.mean_fine_distance = core::f32::consts::PI * (outer_radius + p.inner_radius) / surface_density as Real;
-    // weightKernelCoarseDensity(outer+inner) == 0 (distance > radius)
     let w = exponential_weight(outer_radius + p.inner_radius, outer_radius, 2.0);
     p.constraint_a = (2.0 / (1.0 + w)).ln() / (((outer_radius + p.inner_radius) / 2.0).powi(2) - p.inner_radius * p.inner_radius);
     p.normal_radius = 0.5 * (outer_radius + p.inner_radius);
@@ -893,7 +843,6 @@ pub fn set_params(state: &mut SurfaceTurbulenceState, res: i32, outer_radius: Re
     p.bnd_zp = (res - 2) as Real;
 }
 
-/// Upstream particleSurfaceTurbulence (chrono prints dropped).
 #[allow(clippy::too_many_arguments)]
 pub fn particle_surface_turbulence(state: &mut SurfaceTurbulenceState, flags: &FlagGrid, coarse_parts: &mut BasicParticleSystem, coarse_prev_pos: &mut ParticleDataImpl<Vec3>, surf_points: &mut BasicParticleSystem, surface_normals: &mut ParticleDataImpl<Vec3>, wave_h: &mut ParticleDataImpl<Real>, wave_dt_h: &mut ParticleDataImpl<Real>, displaced: &mut BasicParticleSystem, wave_source: &mut ParticleDataImpl<Real>, wave_seed: &mut ParticleDataImpl<Real>, wave_seed_amp: &mut ParticleDataImpl<Real>, res: i32, outer_radius: Real, surface_density: i32, nb_iterations: i32, dt: Real, wave_speed: Real, wave_damping: Real, wave_seed_frequency: Real, wave_max_amplitude: Real, wave_max_frequency: Real, wave_max_seeding_amplitude: Real, thresh_center: Real, thresh_radius: Real, step_ratio: Real) {
     set_params(state, res, outer_radius, surface_density, nb_iterations, dt, wave_speed, wave_damping, wave_seed_frequency, wave_max_amplitude, wave_max_frequency, wave_max_seeding_amplitude, thresh_center, thresh_radius, step_ratio);
@@ -925,8 +874,6 @@ pub fn particle_surface_turbulence(state: &mut SurfaceTurbulenceState, flags: &F
         surface_maintenance(state, coarse_parts, surf_points, surface_normals, wave_h, wave_dt_h, wave_seed, wave_seed_amp, nb_iterations);
         surface_waves(state, surf_points, surface_normals, wave_h, wave_dt_h, wave_source, wave_seed, wave_seed_amp);
     }
-    // external pdata is not auto-compacted with the particle system
-    // (upstream registers it); truncate stale trailing entries.
     let surf_len = surf_points.size() as usize;
     surface_normals.data.resize(surf_len, Vec3::ZERO);
     wave_h.data.resize(surf_len, 0.0);
@@ -953,7 +900,6 @@ pub fn particle_surface_turbulence(state: &mut SurfaceTurbulenceState, flags: &F
     }
 }
 
-/// Upstream debugCheckParts (Err instead of exit(1)).
 pub fn debug_check_parts(parts: &BasicParticleSystem, flags: &FlagGrid) -> Result<(), Error> {
     for idx in 0..parts.size() {
         let pos = parts.get_pos(idx);
@@ -1009,7 +955,6 @@ mod tests {
         assert_eq!(p.normal_radius, 0.75);
         assert!((p.tangent_radius - 2.1 * expect_mean).abs() < 1e-7);
         assert_eq!(p.bnd_xp, 7.0);
-        // accel grid cell assignment
         let mut accel = ParticleAccelGrid::new();
         accel.init(5);
         let mut parts = BasicParticleSystem::basic_new();
@@ -1049,7 +994,6 @@ mod tests {
         s.update_accel_coarse(&coarse);
         let mut surf = BasicParticleSystem::basic_new();
         init_fines(&s, &coarse, &mut surf, &flags);
-        // independent expected count following upstream loop formulas
         let p = s.params;
         let discretization = (core::f32::consts::PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
         let dtheta = 2.0 * p.mean_fine_distance / (p.outer_radius + p.inner_radius);
@@ -1066,7 +1010,6 @@ mod tests {
         for idx in 0..surf.size() {
             assert!((norm(surf.get_pos(idx) - Vec3::new(1.5, 4.5, 4.5)) - 1.0).abs() < 1e-5);
         }
-        // advect: prev (4.5,4.5,4.5) -> curr (5.5,4.5,4.5), surf point on top of prev
         let mut coarse2 = BasicParticleSystem::basic_new();
         coarse2.add_particle(Vec3::new(5.5, 4.5, 4.5));
         let prev = PdataVec3::from_data(vec![Vec3::new(4.5, 4.5, 4.5)]);
@@ -1093,7 +1036,6 @@ mod tests {
         let mut normals = PdataVec3::from_data(vec![Vec3::ZERO]);
         compute_surface_normals(&s, &surf, &coarse, &mut normals);
         assert_eq!(normals.data[0], Vec3::ZERO);
-        // evolve wave exact (params dt=0.01 waveSpeed=16 damping=0, no clamping by large max)
         s.params.dt = 0.01;
         s.params.wave_max_amplitude = 10.0;
         s.temp_surface_float = vec![2.0];
@@ -1103,7 +1045,6 @@ mod tests {
         evolve_wave(&s, &surf, &mut h, &mut dth, &seed);
         assert!((dth.data[0] - 6.12).abs() < 1e-5, "{}", dth.data[0]);
         assert!((h.data[0] - 0.4612).abs() < 1e-5, "{}", h.data[0]);
-        // seed waves: theta=0 at frame 0
         let mut source = PdataReal::from_data(vec![0.025]);
         let mut seed2 = PdataReal::from_data(vec![0.0]);
         let mut amp = PdataReal::from_data(vec![0.0]);

@@ -1,6 +1,3 @@
-//! Port of upstream source/edgecollapse.h + edgecollapse.cpp
-//! (C) Chris Wojtan, as upstream header notes.
-//! gAbort global -> AtomicBool. Panics mirror upstream errMsg in tube cutting.
 
 use crate::mesh::{Corner, Mesh, Node, Triangle};
 use crate::vectorbase::{cross, normalize, Real, Vec3};
@@ -8,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static G_ABORT: AtomicBool = AtomicBool::new(false);
-/// Upstream gAbort flag.
 pub fn set_abort(v: bool) { G_ABORT.store(v, Ordering::SeqCst); }
 pub fn abort_flag() -> bool { G_ABORT.load(Ordering::SeqCst) }
 
@@ -18,7 +14,6 @@ fn set_opp(m: &mut Mesh, flat: i32, val: i32) {
     if flat >= 0 { m.corners[flat as usize].opposite = val; }
 }
 
-/// Upstream ButterflySubdivision.
 pub fn butterfly_subdivision(m: &Mesh, ca: Corner, cb: Corner) -> Vec3 {
     let p = m.node(cnode(m, ca.prev)).pos + m.node(cnode(m, ca.next)).pos;
     let q = m.node(ca.node).pos + m.node(cb.node).pos;
@@ -29,7 +24,6 @@ pub fn butterfly_subdivision(m: &Mesh, ca: Corner, cb: Corner) -> Vec3 {
     (8.0 * p + 2.0 * q - r) / 16.0
 }
 
-/// Upstream OneSidedButterflySubdivision.
 pub fn one_sided_butterfly_subdivision(m: &Mesh, valence: i32, c: Corner) -> Vec3 {
     let p0 = m.node(cnode(m, c.prev)).pos;
     let p1 = m.node(cnode(m, c.next)).pos;
@@ -54,7 +48,6 @@ pub fn one_sided_butterfly_subdivision(m: &Mesh, valence: i32, c: Corner) -> Vec
     }
 }
 
-/// Upstream ModifiedButterflySubdivision.
 pub fn modified_butterfly_subdivision(m: &Mesh, ca: Corner, cb: Corner, fallback: Vec3) -> Vec3 {
     let valence_of = |start_corner: i32| -> Option<i32> {
         let start = start_corner;
@@ -83,7 +76,6 @@ pub fn modified_butterfly_subdivision(m: &Mesh, ca: Corner, cb: Corner, fallback
     }
 }
 
-/// Upstream CollapseEdge.
 pub fn collapse_edge(m: &mut Mesh, trinum: i32, which: i32, edgevect: Vec3, endpoint: Vec3,
                      deleted_nodes: &mut Vec<i32>, tainted_tris: &mut BTreeMap<i32, bool>, num_collapses: &mut i32, do_tube_cutting: bool) {
     if abort_flag() { return; }
@@ -427,7 +419,6 @@ mod tests {
         assert_eq!(tainted.len(), 2);
     }
     #[test] fn butterfly_regular() {
-        // closed octahedron: every vertex valence 4 (one-sided scheme)
         let mut m = Mesh::new();
         for v in [Vec3::new(1.0,0.0,0.0), Vec3::new(-1.0,0.0,0.0), Vec3::new(0.0,1.0,0.0), Vec3::new(0.0,-1.0,0.0), Vec3::new(0.0,0.0,1.0), Vec3::new(0.0,0.0,-1.0)] {
             m.add_node(Node::new(v));

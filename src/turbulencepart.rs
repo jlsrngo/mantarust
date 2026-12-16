@@ -1,8 +1,3 @@
-//! Port of upstream source/turbulencepart.h + turbulencepart.cpp.
-//! seed() uses a fresh RandomStream(34894231) per call (upstream static
-//! persists across calls); synthesize() keeps ctime/inflow as instance
-//! fields instead of function statics, and takes (time, dx) explicitly
-//! for the noise field parent. alpha is forced to 1.0 exactly as upstream.
 
 use crate::grid::{FlagGrid, RealGrid};
 use crate::integrator::ParticleLike;
@@ -13,7 +8,6 @@ use crate::randomstream::RandomStream;
 use crate::shapes::Shape;
 use crate::vectorbase::{Real, Vec3, Vec3i};
 
-/// Upstream struct TurbulenceParticleData.
 #[derive(Debug, Clone, Copy)]
 pub struct TurbulenceParticleData {
     pub pos: Vec3,
@@ -38,7 +32,6 @@ impl PartLike for TurbulenceParticleData {
     fn system_type() -> i32 { SystemType::Turbulence.as_i32() }
 }
 
-/// Upstream hsv2rgb helper (turbulencepart.cpp).
 pub fn hsv2rgb(h: Real, s: Real, v: Real) -> Vec3 {
     let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
     let i = (h * 6.0) as i32;
@@ -58,7 +51,6 @@ pub fn hsv2rgb(h: Real, s: Real, v: Real) -> Vec3 {
     Vec3::new(r, g, b)
 }
 
-/// Upstream class TurbulenceParticleSystem.
 pub struct TurbulenceParticleSystem {
     pub base: ParticleSystem<TurbulenceParticleData>,
     noise: WaveletNoiseField,
@@ -77,7 +69,6 @@ impl TurbulenceParticleSystem {
             for p in self.base.data.iter_mut() { p.tex1 = p.pos - inflow; }
         }
     }
-    /// Upstream seed(shape, num).
     pub fn seed(&mut self, shape: &dyn Shape, num: i32) {
         let mut rand = RandomStream::new(34894231);
         let sz = shape.get_extent();
@@ -93,7 +84,6 @@ impl TurbulenceParticleSystem {
             self.base.add(d);
         }
     }
-    /// Upstream synthesize(flags, k, octaves, switchLength, L0, scale, inflowBias, dt, time, dx).
     pub fn synthesize(&mut self, flags: &FlagGrid, k_grid: &RealGrid, octaves: i32, switch_length: Real, l0: Real, scale: Real, inflow_bias: Vec3, dt: Real, time: Real, dx: Real) {
         self.inflow += inflow_bias * dt;
         let old_alpha = 2.0 * (self.ctime / switch_length).nmod(1.0);
@@ -102,7 +92,7 @@ impl TurbulenceParticleSystem {
         if old_alpha < 1.0 && alpha >= 1.0 { let inf = self.inflow; self.reset_tex_coords(0, inf); }
         if old_alpha > alpha { let inf = self.inflow; self.reset_tex_coords(1, inf); }
         if alpha > 1.0 { alpha = 2.0 - alpha; }
-        alpha = 1.0; // upstream forcibly overwrites alpha (kept faithful)
+        alpha = 1.0;
         const PERSISTENCE: Real = 0.56123;
         let kmin = 1.5 * 0.1f32 * 0.1f32;
         let inv_l0 = 1.0 / l0;
@@ -127,14 +117,12 @@ impl TurbulenceParticleSystem {
             self.base.data[pi].tex1 += dxv;
         }
     }
-    /// Upstream deleteInObstacle(flags).
     pub fn delete_in_obstacle(&mut self, flags: &FlagGrid) {
         for p in self.base.data.iter_mut() {
             if flags.is_obstacle_at(p.pos) { p.flag |= PDELETE; }
         }
         self.base.compress();
     }
-    /// Upstream clone().
     pub fn clone_turbulence(&mut self) -> TurbulenceParticleSystem {
         self.base.compress();
         TurbulenceParticleSystem {

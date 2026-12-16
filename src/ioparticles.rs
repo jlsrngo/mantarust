@@ -1,16 +1,3 @@
-//! Port of upstream source/fileio/ioparticles.cpp (step 19D).
-//!
-//! Implements writeParticlesUni/readParticlesUni (PB02, UniPartHeader)
-//! and writePdataUni/readPdataUni (PD01) for ParticleDataImpl<T>.
-//! The Rust ParticleSystem has no solver parent, so the grid size stored
-//! in the header (and used to rescale positions on read, mirroring
-//! upstream transformPositions) is an explicit parameter.
-//!
-//! PB01 files produce the upstream error message. As in the mdata code,
-//! f64 cells are stored as single-precision floats on disk
-//! (pdataConvertWrite<double>): the Rust as-cast rounds to nearest and
-//! saturates out-of-range magnitudes to +/-inf (and tiny values to 0),
-//! matching the practical result of the C++ cast; see the tests.
 
 use crate::fileio::UniPartHeader;
 use crate::general::{Error, MuTime};
@@ -22,7 +9,6 @@ use flate2::Compression;
 use std::io::{Read as _, Write as _};
 use std::mem::size_of;
 
-/// Upstream PartSysSize = sizeof(Vector3D<float>) + sizeof(int).
 const PART_SYS_SIZE: usize = 16;
 
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
@@ -36,9 +22,6 @@ fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Read a gzip file's available decompressed prefix plus a clean-EOF
-/// flag (upstream gzreads into caller buffers; gzclose then reports
-/// stream errors). A missing file is Err (upstream: gzopen null).
 fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     let file = std::fs::File::open(path)
         .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
@@ -48,8 +31,6 @@ fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     Ok((buf, stream_ok))
 }
 
-/// Overlay a possibly-short payload prefix onto current pdata bytes,
-/// mirroring upstream gzread directly into the destination buffer.
 fn overlay_pdata<T: PdataCell>(data: &mut Vec<T>, payload: &[u8]) {
     let total = data.len() * T::DISK_BYTES_PER_ELEMENT;
     let n = payload.len().min(total);
@@ -62,9 +43,6 @@ fn overlay_pdata<T: PdataCell>(data: &mut Vec<T>, payload: &[u8]) {
     *data = T::read_cells(&bytes, data.len());
 }
 
-/// Overlay a possibly-short particle payload prefix byte-wise onto the
-/// current 16-byte records (pos xyz + flag), mirroring upstream gzread
-/// straight into the resized particle array.
 fn overlay_particles(parts: &mut Vec<BasicParticleData>, payload: &[u8]) {
     let total = parts.len() * PART_SYS_SIZE;
     let n = payload.len().min(total);
@@ -91,12 +69,7 @@ fn overlay_particles(parts: &mut Vec<BasicParticleData>, payload: &[u8]) {
 }
 
 
-// ---------------------------------------------------------------------------
-// Particles (PB02)
-// ---------------------------------------------------------------------------
 
-/// Upstream: int writeParticlesUni(const std::string& name, const BasicParticleSystem* parts);
-/// gs is stored in the header (upstream: parent solver grid size).
 pub fn write_particles_uni(name: &str, parts: &ParticleSystem<BasicParticleData>, gs: Vec3i) -> Result<(), Error> {
     let head = UniPartHeader::new(parts.data.len() as i32, gs.x, gs.y, gs.z, 0, PART_SYS_SIZE as i32, [0u8; 256], MuTime::new().time);
     let mut data = b"PB02".to_vec();
@@ -110,13 +83,6 @@ pub fn write_particles_uni(name: &str, parts: &ParticleSystem<BasicParticleData>
     write_gz_bytes(name, &data, "writeParticlesUni")
 }
 
-/// Upstream: int readParticlesUni(const std::string& name, BasicParticleSystem* parts);
-/// Positions are rescaled from the header grid size to gs_new
-/// (upstream transformPositions, only after a complete payload read).
-/// PB01 yields the upstream error; any other unknown ID is a silent
-/// no-op success upstream. The payload gzread is unchecked into the
-/// resized array and only then asserted, so a short stream leaves the
-/// resized, partially filled array behind before Err.
 pub fn read_particles_uni(name: &str, parts: &mut ParticleSystem<BasicParticleData>, gs_new: Vec3i) -> Result<(), Error> {
     let (data, stream_ok) = read_gz_available(name, "readParticlesUni")?;
     if data.len() >= 4 {
@@ -145,7 +111,6 @@ pub fn read_particles_uni(name: &str, parts: &mut ParticleSystem<BasicParticleDa
             }
             parts.transform_positions(Vec3i::new(h.dim_x, h.dim_y, h.dim_z), gs_new);
         }
-        // unknown ID: fall through to success (upstream)
     }
     if !stream_ok {
         return Err(Error::new("readParticlesUni: stream length does not match (gzclose failed)"));
@@ -153,12 +118,7 @@ pub fn read_particles_uni(name: &str, parts: &mut ParticleSystem<BasicParticleDa
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Pdata Uni (PD01)
-// ---------------------------------------------------------------------------
 
-/// Disk serialization contract for particle data (mirrors the mdata trait;
-/// f64 cells are stored as f32, cf. mdataConvertWrite<double> upstream).
 pub trait PdataCell: Sized + Clone + Default {
     const DISK_BYTES_PER_ELEMENT: usize;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>);
@@ -239,8 +199,6 @@ impl PdataCell for Vec3 {
     }
 }
 
-/// Upstream: template <class T> int writePdataUni(const std::string& name, ParticleDataImpl<T>* pdata);
-/// elementType is always 1 (upstream); gs is stored in the header.
 pub fn write_pdata_uni<T: PdataCell>(name: &str, pdata: &ParticleDataImpl<T>, gs: Vec3i) -> Result<(), Error> {
     let head = UniPartHeader::new(pdata.data.len() as i32, gs.x, gs.y, gs.z, 1, T::DISK_BYTES_PER_ELEMENT as i32, [0u8; 256], MuTime::new().time);
     let mut data = b"PD01".to_vec();
@@ -249,11 +207,6 @@ pub fn write_pdata_uni<T: PdataCell>(name: &str, pdata: &ParticleDataImpl<T>, gs
     write_gz_bytes(name, &data, "writePdataUni")
 }
 
-/// Upstream: template <class T> int readPdataUni(const std::string& name, ParticleDataImpl<T>* pdata);
-/// Upstream resizes first, then asserts type, then gzreads and asserts
-/// the count: a wrong-type file leaves the resized data behind, a short
-/// payload partially fills it, and a non-PD01 ID is a silent no-op
-/// success (only the PD01 branch below runs).
 pub fn read_pdata_uni<T: PdataCell>(name: &str, pdata: &mut ParticleDataImpl<T>) -> Result<(), Error> {
     let (data, stream_ok) = read_gz_available(name, "readPdataUni")?;
     if data.len() >= 4 && data[0..4] == *b"PD01" {
@@ -418,8 +371,6 @@ mod tests {
 
     #[test]
     fn pdata_f64_out_of_range_saturates() {
-        // documented C++-cast behavior: f64 -> f32 saturates out-of-range
-        // magnitudes to +/-inf and underflows tiny values to 0
         let src = ParticleDataImpl::<f64>::from_data(vec![1e300, -1e300, 1e-50, 0.5]);
         let path = temp_path("mantarust_pdata_f64sat.gz");
         write_pdata_uni(&path, &src, Vec3i::new(4, 4, 4)).unwrap();

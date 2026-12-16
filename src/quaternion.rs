@@ -1,9 +1,7 @@
-//! Port of upstream source/util/quaternion.h.
 
 use crate::vectorbase::{Real, Vec3};
 use std::ops::{Mul, MulAssign};
 
-/// Upstream class Quaternion (x,y,z imaginary; w real). Default is zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Quaternion {
     pub x: Real,
@@ -25,7 +23,6 @@ impl MulAssign<Real> for Quaternion {
         self.x *= a; self.y *= a; self.z *= a; self.w *= a;
     }
 }
-/// Upstream operator*(Quaternion, Quaternion) (literal upstream formula).
 impl Mul<Quaternion> for Quaternion {
     type Output = Quaternion;
     fn mul(self, q2: Self) -> Self {
@@ -49,7 +46,6 @@ mod tests {
         let q = Quaternion::new(1.0, 2.0, 3.0, 4.0);
         assert_eq!(q.imag(), Vec3::new(1.0, 2.0, 3.0));
         let inv = q.inverse() * q;
-        // upstream multiply order: inverse()*q components per formula q2=q, q1=inv
         assert!((inv.w - 1.0).abs() < 1e-5, "{inv:?}");
         assert!(inv.x.abs() < 1e-5 && inv.y.abs() < 1e-5 && inv.z.abs() < 1e-5, "{inv:?}");
         let mut s = q;

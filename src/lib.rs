@@ -1,11 +1,3 @@
-//! mantarust — Rust port of [Mantaflow](https://github.com/thunil/mantaflow).
-//!
-//! Ported incrementally, file by file following the upstream C++ tree
-//! (dependency-adjusted order, see README roadmap). Each upstream file
-//! becomes one small commit.
-//!
-//! Upstream reference commit: `494445143507296d16e467160c1889be657f8f74`
-//! License: Apache-2.0 (same as upstream), see `LICENSE`.
 
 pub mod commonkernels;
 pub mod conjugategrad;
