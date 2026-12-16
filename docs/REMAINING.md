@@ -1,4 +1,9 @@
-# Remaining Work Documentation — Step 19 (fileio, gui, nopython, preprocessor, pwrapper, python)
+# Remaining Work Documentation - Step 19 (fileio, gui, nopython, preprocessor, pwrapper, python)
+
+Status note: this document is the step-19 record. Work done after
+step 19 (Python bridge, viewer/GUIs, OpenVDB in the bridge, parallel
+and double-precision features) supersedes some dispositions below;
+see "Post-step-19 updates" at the end for the current state.
 
 Snapshot: HEAD `76737b7` (after `tfplugins` + `numpyconvert`), `cargo test`: **204 passed**.
 Steps 1–18 complete (including all 19 `source/plugin/*` files). This document
@@ -378,3 +383,74 @@ equal, decompressed payloads equal, Obj/Vol/Txt bytes equal.
 The differential harness is not part of the repo (it needs the
 upstream C++ library built); methodology and results are summarized
 here.
+
+## Post-step-19 updates
+
+Everything below supersedes the step-19 dispositions where they
+conflict (19E stub decision, 19F viewer, 19I pwrapper, and the
+"Real = f32" row of the 19J table). The step-19 sections above remain
+as the historical record of the core port.
+
+### Python bridge (separate crate, core untouched)
+
+python_bridge/ (PyO3, built separately from the core):
+
+- Classes: RealGrid/IntGrid/FlagGrid/VecGrid (incl. collocated
+  access plus write_uni/read_uni/write_numpy/read_numpy on
+  RealGrid), Grid4Real/Grid4Int/Grid4Vec3/Grid4Vec4,
+  ParticleSystem with pdata channels (PDataReal/PDataInt/
+  PDataVec3), Mesh (Obj/Bobj read/write), FluidSolver with
+  factory creation (create_real_grid, create_flag_grid,
+  create_vec_grid, create_phi_grid, create_particles,
+  create_mesh, create_int_grid), NoiseField, RandomStream,
+  and the demo classes Smoke and Water.
+- Functions: advection (grid + MAC), pressure solve/correction,
+  gravity/buoyancy/force fields, vorticity confinement, noise
+  application, wall/open/inflow/outflow boundaries, dissolve, burn
+  and flame update, FLIP and APIC transfers, particle euler steps,
+  level-set init/reinit and mesh extraction, sphere/box level sets,
+  mesh smoothing/subdivision/component cleanup, k-epsilon update,
+  implicit density mass mapping, and Uni/Numpy/particle IO.
+- Stateful subsystems are intentionally not exposed (fluid guiding,
+  surface turbulence, vortex particles); they remain covered by the
+  Rust test suite (cargo test, 277 tests). The bridge does not
+  expose the Pc* preconditioner names, so the 19J naming caution
+  does not apply to it.
+- Verified from real Python: python_bridge/tests/binding_test.py,
+  smoke_test.py, plus end-to-end scene/GUI runs. The core
+  FluidSolver::create stub in src/fluidsolver.rs is unchanged.
+
+### Viewer, GUIs, and scene tooling (all in python_bridge/)
+
+- viewer.py: general Tk viewer attached to a live Smoke/Water
+  solver (play/pause/step, orbit camera, PPM snapshot).
+- gui.py / water_gui.py: smoke plume and water-drop demos. Their
+  run loops were extracted into run_smoke_plume /
+  run_water_drop so the full 64/96-frame runs execute headlessly
+  in tests (files written, log completed).
+- manta_scene.py: upstream-style scene facade composing bridge
+  primitives; scene_runner.py: headless smoke/water scene runner
+  writing Uni/Numpy/particle files.
+
+### OpenVDB (decision changed for the bridge only)
+
+- Core: src/fileio_vdb.rs remains the documented stub.
+- Bridge: optional vdb feature (pyrite-vdb, pure Rust) providing
+  write_density_vdb / read_density_vdb for float density grids.
+- Verified both directions: files written by the bridge read back
+  exactly with the independent vdb-rs reader, and files written by
+  the reference C++ OpenVDB library (sphere fog volume and sphere
+  level set fixtures) read back with sample values matching their
+  published ground truth exactly.
+
+### Optional core features
+
+- parallel: rayon-parallel semi-Lagrangian advection and
+  MacCormack correction. The computation is per-cell independent, so
+  results are identical to the sequential path; the full test suite
+  passes with the feature enabled.
+- double-precision: vectorbase::Real becomes f64. Compute code
+  uses Real throughout; on-disk formats deliberately stay f32
+  (Uni/Raw/Vol/Numpy/mesh/particle payloads cast through f32), so
+  files remain interchangeable with the default build. The full
+  test suite passes with the feature enabled.

@@ -2,8 +2,9 @@
 
 A headless Rust library for fluid simulation: 2D/3D (and 4D) grid
 solvers, particle systems, meshes, level sets, related effects, and
-reading/writing all of their data files. There is no GUI and no
-Python binding in the core.
+reading/writing all of their data files. The core library is headless
+and has no Python binding; GUIs, a viewer, and a Python binding live
+in the separate `python_bridge/` crate.
 
 ## Repository contents
 
@@ -98,14 +99,14 @@ One file per topic:
 | `iogrids` | Grid save/read: Uni, Raw, Vol, Txt, Numpy (`.npy`/`.npz`), incl. Grid4d Uni/Raw and per-slice reads |
 | `iomeshes` | Mesh save/read: Obj/Bobj text and binary, mesh-data Uni |
 | `ioparticles` | Particle and particle-data save/read (Uni) |
-| `fileio_vdb` | OpenVDB stub: always returns an error; this format is not supported by the core library |
+| `fileio_vdb` | OpenVDB stub: always returns an error; this format is not supported by the core library (the bridge provides it via its `vdb` feature) |
 
 ### Other files
 
 | Path | Contents |
 | --- | --- |
 | `examples/smoke_scene.rs` | Runnable buoyant smoke plume (buoyancy + curl noise + pressure projection), writes Uni/Numpy files (`cargo run --release --example smoke_scene`) |
-| `python_bridge/` | Separate PyO3 bridge crate (core library untouched): Python smoke test, `Smoke`/`Water` demo classes, Tkinter GUIs (`python_bridge/gui.py`, `python_bridge/water_gui.py`), a general viewer (`python_bridge/viewer.py`), an upstream-style scene facade (`python_bridge/manta_scene.py`) and a headless scene runner (`python_bridge/scene_runner.py`). Optional OpenVDB density read/write behind `--features vdb` |
+| `python_bridge/` | Separate PyO3 bridge crate (core library untouched): full binding surface (grid/Grid4d/particle-data/mesh/solver classes, solver factory creation, and plugin functions incl. FLIP/APIC transfers, k-epsilon, shapes, implicit density projection), `Smoke`/`Water` demo classes, Tkinter GUIs (`python_bridge/gui.py`, `python_bridge/water_gui.py`), a general viewer (`python_bridge/viewer.py`), an upstream-style scene facade (`python_bridge/manta_scene.py`) and a headless scene runner (`python_bridge/scene_runner.py`). Optional OpenVDB density read/write (pyrite-vdb) behind `--features vdb`. Tested by `python_bridge/tests/binding_test.py` and `python_bridge/tests/smoke_test.py` |
 | `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
 | `Cargo.toml` | Package definition; the only default dependency is `flate2` (gzip). Optional features: `parallel` (rayon-based parallel advection) and `double-precision` (`Real` becomes `f64`; on-disk formats stay `f32`) |
 | `LICENSE` | Apache-2.0 license text |
@@ -113,10 +114,20 @@ One file per topic:
 ## Build & test
 
 ```bash
-cargo test
+cargo test                               # default: Real = f32, sequential
+cargo test --features double-precision # Real = f64 (on-disk formats stay f32)
+cargo test --features parallel         # rayon-parallel advection (same results)
 ```
 
-Requires a stable Rust toolchain.
+Python bridge (produces `python_bridge/mantarust_py.pyd`):
+
+```powershell
+cargo build --release --manifest-path python_bridge/Cargo.toml --features vdb,parallel
+Copy-Item python_bridge/target/release/mantarust_py.dll python_bridge/mantarust_py.pyd -Force
+python python_bridge/tests/binding_test.py
+```
+
+Requires a stable Rust toolchain (and Python 3.11+ for the bridge).
 
 ## License
 
