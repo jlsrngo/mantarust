@@ -1,6 +1,7 @@
 [features]
 default = []
 vdb = ["dep:pyrite-vdb"]
+parallel = ["mantarust/parallel"]
 
 [package]
 name = "mantarust-py"

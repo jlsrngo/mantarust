@@ -107,7 +107,7 @@ One file per topic:
 | `examples/smoke_scene.rs` | Runnable buoyant smoke plume (buoyancy + curl noise + pressure projection), writes Uni/Numpy files (`cargo run --release --example smoke_scene`) |
 | `python_bridge/` | Separate PyO3 bridge crate (core library untouched): Python smoke test, `Smoke`/`Water` demo classes, Tkinter GUIs (`python_bridge/gui.py`, `python_bridge/water_gui.py`), a general viewer (`python_bridge/viewer.py`), an upstream-style scene facade (`python_bridge/manta_scene.py`) and a headless scene runner (`python_bridge/scene_runner.py`). Optional OpenVDB density read/write behind `--features vdb` |
 | `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
-| `Cargo.toml` | Package definition; the only dependency is `flate2` (gzip) |
+| `Cargo.toml` | Package definition; the only default dependency is `flate2` (gzip). Optional features: `parallel` (rayon-based parallel advection) and `double-precision` (`Real` becomes `f64`; on-disk formats stay `f32`) |
 | `LICENSE` | Apache-2.0 license text |
 
 ## Build & test
