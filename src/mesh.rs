@@ -71,7 +71,7 @@ macro_rules! chan_val_num {
         }
     };
 }
-chan_val_num!(f32);
+chan_val_num!(Real);
 chan_val_num!(i32);
 impl NodeChanVal for Vec3 {
     fn interp_new(a: &Self, b: &Self, alpha: Real) -> Self { (1.0 - alpha) * *a + alpha * *b }
@@ -213,11 +213,11 @@ impl MeshDataImpl<Real> {
     pub fn clamp(&mut self, vmin: Real, vmax: Real) { for v in self.data.iter_mut() { *v = scalar_clamp(*v, vmin, vmax); } }
     pub fn clamp_min(&mut self, vmin: Real) { for v in self.data.iter_mut() { *v = (*v).max(vmin); } }
     pub fn clamp_max(&mut self, vmax: Real) { for v in self.data.iter_mut() { *v = (*v).min(vmax); } }
-    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
-    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-Real::MAX, Real::max) }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(Real::MAX, Real::min) }
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
     pub fn sum_flagged(&self, t: Option<&MeshDataImpl<i32>>, itype: i32) -> Real {
-        let mut s = 0.0f32;
+        let mut s = 0.0;
         for (i, v) in self.data.iter().enumerate() {
             if let Some(tt) = t { if tt.data[i] & itype == 0 { continue; } }
             s += v;
@@ -249,8 +249,8 @@ impl MeshDataImpl<Vec3> {
     pub fn clamp(&mut self, vmin: Real, vmax: Real) { for v in self.data.iter_mut() { *v = clamp_vec3(*v, Vec3::splat(vmin), Vec3::splat(vmax)); } }
     pub fn clamp_min(&mut self, vmin: Real) { for v in self.data.iter_mut() { *v = crate::vectorbase::vmax(*v, Vec3::splat(vmin)); } }
     pub fn clamp_max(&mut self, vmax: Real) { for v in self.data.iter_mut() { *v = crate::vectorbase::vmin(*v, Vec3::splat(vmax)); } }
-    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(f32::MIN, f32::max).sqrt() }
-    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-f32::MAX, f32::min).sqrt() }
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(Real::MIN, Real::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-Real::MAX, Real::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
     pub fn sum_flagged(&self, t: Option<&MeshDataImpl<i32>>, itype: i32) -> Vec3 {
         let mut s = Vec3::ZERO;
@@ -782,8 +782,8 @@ fn c_index(pos: Vec3, s: Vec3i) -> i64 {
 pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Real, parent_grid_size: Vec3i) {
     let mut cutoff = cutoff_in;
     if cutoff < 0.0 { cutoff = 2.0 * sigma; }
-    let max_edge_length = 0.75f32;
-    let num_samples_per_cell = 0.75f32;
+    let max_edge_length = 0.75;
+    let num_samples_per_cell = 0.75;
     let grid_res = levelset.get_size();
     let mult = Vec3::new(grid_res.x as Real / parent_grid_size.x as Real, grid_res.y as Real / parent_grid_size.y as Real, grid_res.z as Real / parent_grid_size.z as Real);
     let mut center: Vec<Vec3> = Vec::new();
@@ -849,7 +849,7 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
             cur[idx as usize] += 1;
         }
     }
-    let safe_radius = cutoff + 3.0f32.sqrt() * 0.5;
+    let safe_radius = cutoff + (3.0 as Real).sqrt() * 0.5;
     let safe_radius2 = safe_radius * safe_radius;
     let cutoff2 = cutoff * cutoff;
     let isigma2 = 1.0 / (sigma * sigma);
@@ -859,8 +859,8 @@ pub fn mesh_sdf(mesh: &Mesh, levelset: &mut RealGrid, sigma: Real, cutoff_in: Re
         for cell_y in 0..sy {
             for cell_x in 0..sx {
                 let cpos = Vec3::new(cell_x as Real + 0.5, cell_y as Real + 0.5, cell_z as Real + 0.5);
-                let mut sum = 0.0f32;
-                let mut dist = 0.0f32;
+                let mut sum = 0.0;
+                let mut dist = 0.0;
                 let min_x = (cell_x - int_radius).max(0);
                 let max_x = (cell_x + int_radius).min(sx - 1);
                 let min_y = (cell_y - int_radius).max(0);
@@ -989,7 +989,7 @@ mod tests {
         m.rebuild_lookup(0, -1);
         m.sanity_check(true, None, None).unwrap();
         assert!(m.ring(0).nodes.contains(&1));
-        assert!((m.get_face_area(3) - (3.0f32.sqrt() / 2.0)).abs() < 1e-6);
+        assert!((m.get_face_area(3) - ((3.0 as Real).sqrt() / 2.0)).abs() < 1e-6);
     }
     #[test] fn normals_center_mass() {
         let mut m = tetra();
@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!(m.node(0).pos.x, 1.0);
         m.scale(Vec3::splat(2.0));
         assert_eq!(m.node(1).pos.x, 4.0);
-        m.rotate(Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0));
+        m.rotate(Vec3::new(crate::vectorbase::M_PI * 0.5, 0.0, 0.0));
         assert!((m.node(2).pos.y).abs() < 1e-6 && (m.node(2).pos.z - 2.0).abs() < 1e-6, "{:?}", m.node(2).pos);
         let mut m2 = tetra();
         m2.rebuild_corners(0, -1).unwrap();

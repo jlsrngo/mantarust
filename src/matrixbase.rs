@@ -98,7 +98,7 @@ impl Matrix3x3<Real> {
             eigen.x = (s + u) - b / 3.0;
         } else if h == 0.0 {
             let mut dd = d;
-            let mut sign = 1.0f32;
+            let mut sign = 1.0;
             if dd < 0.0 { dd = -dd; sign = -1.0; }
             sign = 1.0;
             eigen.x = -1.0 * sign * dd.powf(1.0 / 3.0);
@@ -108,7 +108,7 @@ impl Matrix3x3<Real> {
             let k = (-g / (2.0 * i)).acos();
             let l = -j;
             let m = (k / 3.0).cos();
-            let n = 3.0f32.sqrt() * (k / 3.0).sin();
+            let n = (3.0 as Real).sqrt() * (k / 3.0).sin();
             let p = -b / 3.0;
             eigen.x = 2.0 * j * m + p;
             eigen.y = l * (m + n) + p;

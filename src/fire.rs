@@ -10,7 +10,7 @@ pub fn kn_process_burn(fuel: &mut RealGrid, density: &mut RealGrid, react: &mut 
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
         let orig_fuel = *fuel.get(i, j, k);
         let orig_smoke = *density.get(i, j, k);
-        let mut flame = 0.0f32;
+        let mut flame = 0.0;
         let mut fv = fuel.get(i, j, k) - burning_rate * dt;
         if fv < 0.0 { fv = 0.0; }
         fuel.set(i, j, k, fv);
@@ -95,7 +95,7 @@ mod tests {
         assert!((fuel[(2, 2, 2)] - 0.925).abs() < 1e-7);
         assert!((react[(2, 2, 2)] - 0.23125).abs() < 1e-7);
         assert!((dens[(2, 2, 2)] - 0.20375).abs() < 1e-7, "{}", dens[(2, 2, 2)]);
-        let flame = 0.23125f32.sqrt();
+        let flame = (0.23125 as Real).sqrt();
         assert!((heat[(2, 2, 2)] - ((1.0 - flame) * 1.25 + flame * 1.75)).abs() < 1e-6);
         assert!((red[(2, 2, 2)] - 0.002625).abs() < 1e-7, "{}", red[(2, 2, 2)]);
         assert_eq!(fuel[(1, 1, 1)], 0.0);

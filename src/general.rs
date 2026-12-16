@@ -1,4 +1,5 @@
 
+use crate::vectorbase::Real;
 use std::fmt;
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, Sub, SubAssign};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -31,7 +32,7 @@ macro_rules! assert_msg {
     ($cond:expr, $($arg:tt)*) => { if !($cond) { panic!("{}\nError raised in {}:{}", format!($($arg)*), file!(), line!()) } };
 }
 
-pub fn update_qt_gui(_full: bool, _frame: i32, _time: f32, _cur_plugin: &str) {}
+pub fn update_qt_gui(_full: bool, _frame: i32, _time: Real, _cur_plugin: &str) {}
 
 pub fn square<T: Copy + Mul<Output = T>>(a: T) -> T { a * a }
 pub fn cubed<T: Copy + Mul<Output = T>>(a: T) -> T { a * a * a }
@@ -39,15 +40,17 @@ pub fn clamp<T: Copy + PartialOrd>(val: T, vmin: T, vmax: T) -> T { if val < vmi
 
 pub trait NMod: Copy { fn nmod(self, b: Self) -> Self; }
 impl NMod for i32 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0 { c + b } else { c } } }
-impl NMod for f32 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0.0 { c + b } else { c } } }
+impl NMod for Real { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0.0 { c + b } else { c } } }
+#[cfg(not(feature = "double-precision"))]
 impl NMod for f64 { fn nmod(self, b: Self) -> Self { let c = self % b; if c < 0.0 { c + b } else { c } } }
 
 pub trait SafeDivide: Copy { fn safe_divide(self, b: Self) -> Self; }
 impl SafeDivide for i32 { fn safe_divide(self, b: Self) -> Self { if b != 0 { self / b } else { self } } }
-impl SafeDivide for f32 { fn safe_divide(self, b: Self) -> Self { if b != 0.0 { self / b } else { self } } }
+impl SafeDivide for Real { fn safe_divide(self, b: Self) -> Self { if b != 0.0 { self / b } else { self } } }
+#[cfg(not(feature = "double-precision"))]
 impl SafeDivide for f64 { fn safe_divide(self, b: Self) -> Self { if b != 0.0 { self / b } else { self } } }
 
-pub fn c_isnan(c: f32) -> bool { c.is_nan() }
+pub fn c_isnan(c: Real) -> bool { c.is_nan() }
 pub fn c_isnan_f64(c: f64) -> bool { c.is_nan() }
 
 fn now_ms() -> u64 {
@@ -90,13 +93,13 @@ pub fn build_info_string() -> String {
 mod tests {
     use super::*;
     #[test] fn helpers() {
-        assert_eq!(square(3i32), 9); assert_eq!(cubed(2.0f32), 8.0);
+        assert_eq!(square(3i32), 9); assert_eq!(cubed(2.0), 8.0);
         assert_eq!(clamp(5i32, 0, 10), 5); assert_eq!(clamp(-1i32, 0, 10), 0); assert_eq!(clamp(99i32, 0, 10), 10);
         assert_eq!((-1i32).nmod(3), 2); assert_eq!(7i32.nmod(3), 1);
-        assert_eq!((-1.0f32).nmod(3.0), 2.0); assert_eq!((-1.0f64).nmod(3.0), 2.0);
+        assert_eq!((-1.0).nmod(3.0), 2.0); assert_eq!((-1.0f64).nmod(3.0), 2.0);
         assert_eq!(6i32.safe_divide(2), 3); assert_eq!(6i32.safe_divide(0), 6);
-        assert_eq!(6.0f32.safe_divide(0.0), 6.0); assert_eq!(6.0f64.safe_divide(2.0), 3.0);
-        assert!(c_isnan(f32::NAN)); assert!(!c_isnan(1.0)); assert!(c_isnan_f64(f64::NAN));
+        assert_eq!(6.0.safe_divide(0.0), 6.0); assert_eq!(6.0f64.safe_divide(2.0), 3.0);
+        assert!(c_isnan(Real::NAN)); assert!(!c_isnan(1.0)); assert!(c_isnan_f64(f64::NAN));
     }
     #[test] fn mutime_display() {
         assert_eq!(format!("{}", MuTime { time: 65_250 }), "1m5s");

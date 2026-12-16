@@ -238,7 +238,7 @@ impl GridMg {
         let ss0 = self.stencil_size0 as usize;
         let a0 = &self.a[0];
         let vu = v as usize;
-        let mut arr = [0.0f32; 7];
+        let mut arr = [0.0; 7];
         arr[0] = a0[vu * ss0];
         arr[1] = a0[vu * ss0 + 1];
         arr[2] = a0[vu * ss0 + 2];
@@ -246,8 +246,8 @@ impl GridMg {
         arr[4] = if vv.x != 0 { a0[(vu - self.pitch[0].x as usize) * ss0 + 1] } else { 0.0 };
         arr[5] = if vv.y != 0 { a0[(vu - self.pitch[0].y as usize) * ss0 + 2] } else { 0.0 };
         arr[6] = if vv.z != 0 && is3d { a0[(vu - self.pitch[0].z as usize) * ss0 + 3] } else { 0.0 };
-        let mut stencil_max = 0.0f32;
-        let mut stencil_sum = 0.0f32;
+        let mut stencil_max: Real = 0.0;
+        let mut stencil_sum: Real = 0.0;
         for v7 in arr.iter() { stencil_sum += v7; stencil_max = stencil_max.max(v7.abs()); }
         let non_zero = (stencil_sum / stencil_max).abs() > 1e-6;
         let trivial = arr[0] == 1.0 && arr[1..].iter().all(|v| *v == 0.0);
@@ -536,7 +536,7 @@ impl GridMg {
     }
 
     fn calc_residual_norm(&self, l: usize) -> Real {
-        let mut res = 0.0f32;
+        let mut res = 0.0;
         for idx in 0..self.r[l].len() {
             if self.typ[l][idx] == VertexType::VtInactive { continue; }
             res += self.r[l][idx] * self.r[l][idx];
@@ -648,7 +648,7 @@ impl GridMg {
             let v = self.vec_idx(idx as i32, l_dst);
             let rmin = vmax_sv(0, v * 2 - 1);
             let rmax = vmin(self.size[l_src] - Vec3i::new(1, 1, 1), v * 2 + 1);
-            let mut sum = 0.0f32;
+            let mut sum = 0.0;
             for rz in rmin.z..=rmax.z {
                 for ry in rmin.y..=rmax.y {
                     for rx in rmin.x..=rmax.x {
@@ -669,7 +669,7 @@ impl GridMg {
         for idx in 0..dst.len() {
             if self.typ[l_dst][idx] == VertexType::VtInactive { continue; }
             let v = self.vec_idx(idx as i32, l_dst);
-            let mut sum = 0.0f32;
+            let mut sum = 0.0;
             for iz in (v.z / 2)..=((v.z + 1) / 2) {
                 for iy in (v.y / 2)..=((v.y + 1) / 2) {
                     for ix in (v.x / 2)..=((v.x + 1) / 2) {

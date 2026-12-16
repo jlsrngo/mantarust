@@ -37,7 +37,7 @@ pub fn mark_fluid_and_boundary_cells(particles: &BasicParticleSystem, flags: &mu
         } else if flags.is_in_bounds(p) && flags.is_obstacle_pos(p) {
             let mut dist = phi_obs.get_interpolated(pos);
             if dist > 0.0 { continue; }
-            let eps = 1.0e-3f32;
+            let eps = 1.0e-3;
             let mut dir = Vec3::ZERO;
             dir.x = (phi_obs.get_interpolated(pos + Vec3::new(eps, 0.0, 0.0)) - phi_obs.get_interpolated(pos + Vec3::new(-eps, 0.0, 0.0))) / (2.0 * eps);
             dir.y = (phi_obs.get_interpolated(pos + Vec3::new(0.0, eps, 0.0)) - phi_obs.get_interpolated(pos + Vec3::new(0.0, -eps, 0.0))) / (2.0 * eps);
@@ -74,7 +74,7 @@ pub fn kn_compute_density(density: &mut RealGrid, flags_tmp: &FlagGrid, flags: &
                 is_surface = is_surface || flags_tmp.is_empty_cell(i, j, k - 1) || flags_tmp.is_empty_cell(i, j, k + 1);
             }
             if is3 {
-                let nn = [0.25f32, 0.75, 0.25];
+                let nn = [0.25, 0.75, 0.25];
                 for l in -1..2 {
                     for m in -1..2 {
                         for n in -1..2 {

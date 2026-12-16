@@ -116,7 +116,7 @@ pub fn kn_apic_map_linear_mac_grid_to_vec3(part_vel: &mut ParticleDataImpl<Vec3>
     let d_x = [0i64, vg.base().get_stride_x()];
     let d_y = [0i64, vg.base().get_stride_y()];
     let d_z = [0i64, vg.base().get_stride_z()];
-    let gw = [-1.0f32, 1.0f32];
+    let gw = [-1.0, 1.0];
     for idx in 0..parts.size() as usize {
         if !parts.is_active(idx as i64) { continue; }
         if let Some(t) = ptype { if t.data[idx] & exclude != 0 { continue; } }

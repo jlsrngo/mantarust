@@ -143,7 +143,7 @@ mod tests {
         assert!(ut.data().iter().all(|v| v.is_finite()));
         let (mut a0, mut ai, mut aj, mut ak) = (RealGrid::new(size, false), RealGrid::new(size, false), RealGrid::new(size, false), RealGrid::new(size, false));
         make_laplace_matrix(&flags, &mut a0, &mut ai, &mut aj, &mut ak, None);
-        let s = 0.25f32;
+        let s = 0.25;
         for idx in 0..a0.len() {
             ai.data_mut()[idx] *= s;
             aj.data_mut()[idx] *= s;

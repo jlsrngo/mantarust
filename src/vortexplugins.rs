@@ -75,13 +75,13 @@ pub fn vorticity_source(mesh: &mut VortexSheetMesh, gravity: Vec3, vel: Option<&
         acceleration = VecGrid::mac_new(v.get_size(), v.is_3d());
         kn_acceleration(&mut acceleration, v, vel_old.unwrap(), 1.0 / dt);
     }
-    let acoef = -1.0f32;
+    let acoef = -1.0;
     let n = mesh.num_tris();
     let normals: Vec<Vec3> = (0..n).map(|t| mesh.mesh.get_face_normal(t)).collect();
     let centers: Vec<Vec3> = (0..n).map(|t| mesh.mesh.get_face_center(t)).collect();
     let fixed: Vec<bool> = (0..n).map(|t| mesh.mesh.is_triangle_fixed(t)).collect();
-    let mut max_v = 0.0f32;
-    let mut mean_v = 0.0f32;
+    let mut max_v = 0.0;
+    let mut mean_v = 0.0;
     for t in 0..n {
         let fnorm = normals[t as usize];
         let mut source = if has_vel {
@@ -116,7 +116,7 @@ pub fn smooth_vorticity(mesh: &mut VortexSheetMesh, iter: i32, sigma: Real, alph
     for i in 0..n {
         mesh.sheet(i as i32).vorticity_smoothed = mesh.sheet(i as i32).vorticity;
     }
-    let mut weights = vec![0.0f32; 3 * n];
+    let mut weights = vec![0.0; 3 * n];
     let mut index = vec![0i32; 3 * n];
     for i in 0..mesh.num_tris() {
         for c in 0..3 {
@@ -137,7 +137,7 @@ pub fn smooth_vorticity(mesh: &mut VortexSheetMesh, iter: i32, sigma: Real, alph
         }
         let mut idx = 0usize;
         for i in 0..mesh.num_tris() {
-            let mut sum = 1.0f32;
+            let mut sum = 1.0;
             let mut v = vort[i as usize];
             for _c in 0..3 {
                 let w = weights[index[idx] as usize];
@@ -174,7 +174,7 @@ pub fn vp_seed_k41(system: &mut VortexParticleSystem, shape: &dyn Shape, size: V
 }
 
 pub fn vic_integration(mesh: &VortexSheetMesh, sigma: Real, vel: &mut VecGrid, flags: &FlagGrid, vorticity: Option<&mut VecGrid>, cg_max_iter_fac: Real, cg_accuracy: Real, scale: Real, precondition: i32, vel_is_mac: bool) {
-    let fac = 16.0f32;
+    let fac = 16.0;
     let mut owned_vort = VecGrid::new(vel.get_size(), vel.is_3d());
     let vort: &mut VecGrid = match vorticity {
         Some(v) => v,
@@ -182,14 +182,14 @@ pub fn vic_integration(mesh: &VortexSheetMesh, sigma: Real, vel: &mut VecGrid, f
     };
     vort.clear();
     let sgi = sigma.ceil() as i32;
-    let pkfac = core::f32::consts::PI / sigma;
+    let pkfac = crate::vectorbase::M_PI / sigma;
     let (vsx, vsy, vsz) = (vort.get_size_x(), vort.get_size_y(), vort.get_size_z());
     let num_tris = mesh.num_tris();
     for t in 0..num_tris {
         let pos = mesh.mesh.get_face_center(t);
         let v = mesh.vorticity[t as usize].vorticity * mesh.mesh.get_face_area(t) * fac;
         let cell_of = |i: i32, j: i32, k: i32| Vec3i::new((pos.x + i as Real) as i32, (pos.y + j as Real) as i32, (pos.z + k as Real) as i32);
-        let mut sum = 0.0f32;
+        let mut sum = 0.0;
         for i in -sgi..sgi {
             if (pos.x + i as Real) < 0.0 || (pos.x as i32) + i >= vsx { continue; }
             for j in -sgi..sgi {
@@ -353,7 +353,7 @@ mod tests {
         q.mesh.corner_mut(1, 2).opposite = 1;
         q.vorticity[0].vorticity = Vec3::new(1.0, 0.0, 0.0);
         smooth_vorticity(&mut q, 1, 1.0, 1.0);
-        let w = (-1.0f32 / 9.0).exp();
+        let w = ((-1.0 / 9.0) as Real).exp();
         let expect0 = Vec3::new(1.0, 0.0, 0.0) / (1.0 + w);
         assert!(norm(q.vorticity[0].vorticity_smoothed - expect0) < 1e-6, "{:?} vs {:?}", q.vorticity[0].vorticity_smoothed, expect0);
         assert_eq!(q.vorticity[1].vorticity_smoothed, Vec3::ZERO);

@@ -360,7 +360,7 @@ impl RcMatrix {
     pub fn multiply(&self, rhs: &[Real], result: &mut Vec<Real>) {
         result.resize(self.n.max(0) as usize, 0.0);
         for i in 0..self.n {
-            let mut nv = 0.0f32;
+            let mut nv = 0.0;
             let mut it = self.row_begin(i, 0);
             while it.valid() {
                 let j = it.index();
@@ -405,7 +405,7 @@ impl RcMatrix {
     }
     pub fn max_residual(&self, lhs: &[Real], rhs: &[Real]) -> Real {
         let r = self.mul_vec(lhs);
-        let mut mr = 0.0f32;
+        let mut mr: Real = 0.0;
         for i in 0..rhs.len() {
             if !self.empty(i as i64) { mr = mr.max((r[i] - rhs[i]).abs()); }
         }
@@ -418,7 +418,7 @@ impl RcMatrix {
         result
     }
     pub fn norm_inf_val(&self) -> Real {
-        let mut result = 0.0f32;
+        let mut result: Real = 0.0;
         for i in 0..self.n {
             let mut it = self.row_begin(i, 0);
             while it.valid() {
@@ -429,7 +429,7 @@ impl RcMatrix {
         result
     }
     pub fn norm_l2_sqr(&self) -> Real {
-        let mut result = 0.0f32;
+        let mut result: Real = 0.0;
         for i in 0..self.n {
             let mut it = self.row_begin(i, 0);
             while it.valid() {
@@ -557,7 +557,7 @@ impl RcFixedMatrix {
             max_rowlength = max_rowlength.max(sz);
         }
         let total = rowstart[n as usize] as usize;
-        let mut value = vec![0.0f32; total];
+        let mut value = vec![0.0; total];
         let mut index = vec![0i64; total];
         let mut j = 0usize;
         for i in 0..n {
@@ -582,7 +582,7 @@ impl RcFixedMatrix {
     pub fn multiply(&self, rhs: &[Real], result: &mut Vec<Real>) {
         result.resize(self.n.max(0) as usize, 0.0);
         for i in 0..self.n {
-            let mut nv = 0.0f32;
+            let mut nv = 0.0;
             let mut it = self.row_begin(i);
             while it.valid() {
                 let j = it.index();
@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(deleted, 1);
         assert_eq!(m.get(0, 2), 0.0);
         let s = m.sqrt_mat();
-        assert!((s.get(0, 0) - 2.0f32.sqrt()).abs() < 1e-6);
+        assert!((s.get(0, 0) - (2.0 as Real).sqrt()).abs() < 1e-6);
         let d = diag_mul(&[2.0, 1.0, 1.0], &lap());
         assert_eq!(d.get(0, 0), 4.0);
         assert!(m.write_matlab_string(3, 3, "A").contains("sparse"));

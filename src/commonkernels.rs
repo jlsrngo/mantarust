@@ -221,7 +221,7 @@ mod tests {
         for j in 0..5 { for i in 0..5 { phi.set(i, j, 0, (i * i + j * j) as Real); } }
         let mut curv = RealGrid::new(size, false);
         curvature_op(&mut curv, &phi, 1.0);
-        let expect = 64.0f32 / 32.0f32.powf(1.5);
+        let expect = 64.0 / (32.0 as Real).powf(1.5);
         assert!((curv[(2, 2, 0)] - expect).abs() < 1e-5, "{} vs {}", curv[(2, 2, 0)], expect);
     }
     #[test] fn components_centered_mac_fill() {

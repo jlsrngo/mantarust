@@ -14,7 +14,7 @@ pub fn kn_apply_force_field(flags: &FlagGrid, vel: &mut VecGrid, force: &VecGrid
         if let Some(inc) = include { if *inc.get(i, j, k) > 0.0 { continue; } }
         let force_x = if is_mac { force.get(i, j, k).x } else { 0.5 * (force.get(i - 1, j, k).x + force.get(i, j, k).x) };
         let force_y = if is_mac { force.get(i, j, k).y } else { 0.5 * (force.get(i, j - 1, k).y + force.get(i, j, k).y) };
-        let mut force_z = 0.0f32;
+        let mut force_z = 0.0;
         if vel.is_3d() { force_z = if is_mac { force.get(i, j, k).z } else { 0.5 * (force.get(i, j, k - 1).z + force.get(i, j, k).z) }; }
         if flags.is_fluid(i - 1, j, k) || (cur_fluid && flags.is_empty_cell(i - 1, j, k)) {
             let c = vel.get_mut(i, j, k);

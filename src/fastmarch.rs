@@ -103,7 +103,7 @@ impl<'a> FastMarch<'a> {
 
     pub fn calculate_distance(&mut self, idx: Vec3i) -> Result<Real, Error> {
         let (mut okcnt, mut invcnt) = (0i32, 0i32);
-        let mut v = [0.0f32; 3];
+        let mut v = [0.0; 3];
         let a_val = self.calc_weights(0, &mut okcnt, &mut invcnt, &mut v, idx);
         let b_val = self.calc_weights(1, &mut okcnt, &mut invcnt, &mut v, idx);
         let c_val = if self.levelset.is_3d() {
@@ -251,7 +251,7 @@ fn extrapolate_mac_step(vel: &mut VecGrid, tmp: &Grid<i32>, tmp_mut: &mut Grid<i
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
         if *tmp.get(i, j, k) != 0 { continue; }
         let mut nbs = 0i32;
-        let mut avg = 0.0f32;
+        let mut avg = 0.0;
         for n in 0..2 * dim {
             let (dx, dy, dz) = NB6[n as usize];
             if *tmp.get(i + dx, j + dy, k + dz) == d {
@@ -346,7 +346,7 @@ pub fn extrapolate_mac_from_weight(vel: &mut VecGrid, weight: &mut VecGrid, dist
             for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
                 if weight.get(i, j, k)[c] != 0.0 { continue; }
                 let mut nbs = 0i32;
-                let mut avg = 0.0f32;
+                let mut avg = 0.0;
                 for n in 0..2 * dim2 {
                     let (dx, dy, dz) = NB6[n as usize];
                     if weight.get(i + dx, j + dy, k + dz)[c] == d as Real {
@@ -388,7 +388,7 @@ fn ls_extrapolate_steps_real(phi: &mut RealGrid, tmp: &mut Grid<i32>, distance: 
         for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
             if *tmp.get(i, j, k) != 0 { continue; }
             let mut nbs = 0i32;
-            let mut avg = 0.0f32;
+            let mut avg = 0.0;
             for n in 0..2 * dim {
                 let (dx, dy, dz) = NB6[n as usize];
                 if *tmp.get(i + dx, j + dy, k + dz) == d {
@@ -465,7 +465,7 @@ mod tests {
         h.push(FmHeapEntry { p: Vec3i::new(3, 0, 0), time: 4.0, out_dir: true });
         assert_eq!(h.pop().unwrap().time, 3.0);
         let mut h2 = BinaryHeap::new();
-        for t in [5.0f32, 3.0, 4.0] { h2.push(FmHeapEntry { p: Vec3i::new(0, 0, 0), time: t, out_dir: false }); }
+        for t in [5.0, 3.0, 4.0] { h2.push(FmHeapEntry { p: Vec3i::new(0, 0, 0), time: t, out_dir: false }); }
         assert_eq!(h2.pop().unwrap().time, 5.0);
     }
     #[test] fn marching_in_and_out() {

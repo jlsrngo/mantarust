@@ -24,11 +24,11 @@ fn mult_const_real(grid: &mut VecGrid, f: Real) {
 pub fn get_1d_gaussian_blur_kernel(n: i64, sigma: i32) -> RcMatrix {
     let sigma_r = sigma as Real;
     let mut g = RcMatrix::with_size(n, 0);
-    let mut sum_g = 0.0f32;
+    let mut sum_g = 0.0;
     for j in 0..n {
         let x = -((n - 1) as Real) * 0.5;
         let y = j as Real - ((n - 1) as Real) * 0.5;
-        let v = 1.0 / (2.0 * core::f32::consts::PI * sigma_r * sigma_r) * (-(x * x + y * y) / (2.0 * sigma_r * sigma_r)).exp();
+        let v = 1.0 / (2.0 * crate::vectorbase::M_PI * sigma_r * sigma_r) * (-(x * x + y * y) / (2.0 * sigma_r * sigma_r)).exp();
         g.add_to_element(0, j, v);
         sum_g += g.get(0, j);
     }
@@ -169,11 +169,11 @@ pub fn get_s_norm(rho: Real, z: &VecGrid, z_prev: &VecGrid) -> Real {
 
 pub fn get_eps_pri(eps_abs: Real, eps_rel: Real, x: &VecGrid, z: &VecGrid) -> Real {
     let max_norm = x.get_max_abs().max(z.get_max_abs());
-    (if x.is_3d() { 3.0 } else { 2.0f32 }).sqrt() * eps_abs + eps_rel * max_norm
+    ((if x.is_3d() { 3.0 } else { 2.0 }) as Real).sqrt() * eps_abs + eps_rel * max_norm
 }
 
 pub fn get_eps_dual(eps_abs: Real, eps_rel: Real, y: &VecGrid) -> Real {
-    (if y.is_3d() { 3.0 } else { 2.0f32 }).sqrt() * eps_abs + eps_rel * y.get_max_abs()
+    ((if y.is_3d() { 3.0 } else { 2.0 }) as Real).sqrt() * eps_abs + eps_rel * y.get_max_abs()
 }
 
 pub fn get_spiral_velocity(flags: &FlagGrid, vel: &mut VecGrid, strength: Real, with_3d: bool) {
@@ -343,8 +343,8 @@ mod tests {
     #[test] fn gaussian_kernel_exact() {
         let k = get_1d_gaussian_blur_kernel(5, 2);
         let expect = {
-            let mut v = [0.0f32; 5];
-            let mut s = 0.0f32;
+            let mut v = [0.0; 5];
+            let mut s = 0.0;
             for j in 0..5 {
                 let y = j as Real - 2.0;
                 v[j as usize] = (-(4.0 + y * y) / 8.0).exp();
@@ -353,7 +353,7 @@ mod tests {
             for x in v.iter_mut() { *x /= s; }
             v
         };
-        let mut sum = 0.0f32;
+        let mut sum = 0.0;
         for j in 0..5 {
             let got = k.get(0, j);
             assert!((got - expect[j as usize]).abs() < 1e-6, "{} vs {}", got, expect[j as usize]);
@@ -399,16 +399,16 @@ mod tests {
         x.set_const(Vec3::new(3.0, 4.0, 0.0));
         let mut z = VecGrid::mac_new(size, true);
         z.set_const(Vec3::new(1.0, 1.0, 1.0));
-        assert!((get_r_norm(&x, &z) - (14.0f32).sqrt()).abs() < 1e-6);
+        assert!((get_r_norm(&x, &z) - (14.0 as Real).sqrt()).abs() < 1e-6);
         let z_prev = {
             let mut g = VecGrid::mac_new(size, true);
             g.set_const(Vec3::new(2.0, 0.0, 0.0));
             g
         };
-        assert!((get_s_norm(0.5, &z, &z_prev) - (0.75f32).sqrt()).abs() < 1e-6);
-        let expect_pri = (3.0f32).sqrt() * 1e-3 + 1e-3 * 5.0;
+        assert!((get_s_norm(0.5, &z, &z_prev) - (0.75 as Real).sqrt()).abs() < 1e-6);
+        let expect_pri = (3.0 as Real).sqrt() * 1e-3 + 1e-3 * 5.0;
         assert!((get_eps_pri(1e-3, 1e-3, &x, &z) - expect_pri).abs() < 1e-7);
-        assert!((get_eps_dual(1e-3, 1e-3, &z) - ((3.0f32).sqrt() * 1e-3 + 1e-3 * (3.0f32).sqrt())).abs() < 1e-7);
+        assert!((get_eps_dual(1e-3, 1e-3, &z) - ((3.0 as Real).sqrt() * 1e-3 + 1e-3 * (3.0 as Real).sqrt())).abs() < 1e-7);
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
         let mut vel = VecGrid::mac_new(size, true);

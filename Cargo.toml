@@ -9,6 +9,7 @@ repository = "https://github.com/jlsrngo/mantarust"
 [features]
 default = []
 parallel = ["dep:rayon"]
+double-precision = []
 
 [dependencies]
 flate2 = "1"

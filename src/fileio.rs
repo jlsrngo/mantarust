@@ -648,8 +648,8 @@ mod tests {
         assert_eq!(format_f32_g(-0.0), "-0");
         assert_eq!(format_f32_g(0.0), "0");
         assert_eq!(format_f32_g(-1.25), "-1.25");
-        assert_eq!(format_f32_g(f32::INFINITY), "inf");
-        assert_eq!(format_f32_g(f32::NAN), "nan");
+        assert_eq!(format_f32_g(Real::INFINITY), "inf");
+        assert_eq!(format_f32_g(Real::NAN), "nan");
     }
 
     #[test]

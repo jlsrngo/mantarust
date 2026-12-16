@@ -1,10 +1,12 @@
 
+use crate::vectorbase::Real;
+
 pub fn solve_overconstraint34(
-    e1x: f32, e1y: f32, e1z: f32,
-    e2x: f32, e2y: f32, e2z: f32,
-    e3x: f32, e3y: f32, e3z: f32,
-    g1: f32, g2: f32, g3: f32,
-) -> (f32, f32, f32) {
+    e1x: Real, e1y: Real, e1z: Real,
+    e2x: Real, e2y: Real, e2z: Real,
+    e3x: Real, e3y: Real, e3z: Real,
+    g1: Real, g2: Real, g3: Real,
+) -> (Real, Real, Real) {
     let cols: [[f64; 4]; 3] = [
         [e1x as f64, e1y as f64, e1z as f64, 1.0],
         [e2x as f64, e2y as f64, e2z as f64, 1.0],
@@ -36,18 +38,18 @@ pub fn solve_overconstraint34(
         }
     }
     let inv = |i: usize| if m[i][i].abs() > 0.0 { m[i][3] / m[i][i] } else { 0.0 };
-    (inv(0) as f32, inv(1) as f32, inv(2) as f32)
+    (inv(0) as Real, inv(1) as Real, inv(2) as Real)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn exact_solution() {
-        let (e1, e2, e3) = ((1.0f32, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 10.0));
+        let (e1, e2, e3) = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 10.0));
         let xt = (1.0f64, 2.0, -3.0);
-        let g1 = (e1.0 as f64 * xt.0 + e2.0 as f64 * xt.1 + e3.0 as f64 * xt.2) as f32;
-        let g2 = (e1.1 as f64 * xt.0 + e2.1 as f64 * xt.1 + e3.1 as f64 * xt.2) as f32;
-        let g3 = (e1.2 as f64 * xt.0 + e2.2 as f64 * xt.1 + e3.2 as f64 * xt.2) as f32;
+        let g1 = (e1.0 as f64 * xt.0 + e2.0 as f64 * xt.1 + e3.0 as f64 * xt.2) as Real;
+        let g2 = (e1.1 as f64 * xt.0 + e2.1 as f64 * xt.1 + e3.1 as f64 * xt.2) as Real;
+        let g3 = (e1.2 as f64 * xt.0 + e2.2 as f64 * xt.1 + e3.2 as f64 * xt.2) as Real;
         let (x1, x2, x3) = solve_overconstraint34(e1.0, e1.1, e1.2, e2.0, e2.1, e2.2, e3.0, e3.1, e3.2, g1, g2, g3);
         assert!((x1 - 1.0).abs() < 1e-4 && (x2 - 2.0).abs() < 1e-4 && (x3 + 3.0).abs() < 1e-4, "{x1} {x2} {x3}");
         let z = solve_overconstraint34(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);

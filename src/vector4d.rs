@@ -32,9 +32,10 @@ impl<S: Copy> IndexMut<usize> for Vector4D<S> {
 }
 impl Vec4 {
     pub const ZERO: Vec4 = Vec4 { x: 0.0, y: 0.0, z: 0.0, t: 0.0 };
-    pub const INVALID: Vec4 = Vec4 { x: f32::NAN, y: f32::NAN, z: f32::NAN, t: f32::NAN };
+    pub const INVALID: Vec4 = Vec4 { x: crate::vectorbase::Real::NAN, y: crate::vectorbase::Real::NAN, z: crate::vectorbase::Real::NAN, t: crate::vectorbase::Real::NAN };
     pub fn is_valid(self) -> bool { !self.x.is_nan() && !self.y.is_nan() && !self.z.is_nan() && !self.t.is_nan() }
 }
+#[cfg(not(feature = "double-precision"))]
 impl Vector4D<f64> {
     pub const ZERO: Vector4D<f64> = Vector4D { x: 0.0, y: 0.0, z: 0.0, t: 0.0 };
     pub const INVALID: Vector4D<f64> = Vector4D { x: f64::NAN, y: f64::NAN, z: f64::NAN, t: f64::NAN };
@@ -82,10 +83,10 @@ macro_rules! vec4_ops {
 }
 vec4_ops!(f32); vec4_ops!(f64); vec4_ops!(i32);
 
-impl Add<Vec4> for f32 { type Output = Vec4; fn add(self, v: Vec4) -> Vec4 { Vec4::new(self+v.x, self+v.y, self+v.z, self+v.t) } }
-impl Sub<Vec4> for f32 { type Output = Vec4; fn sub(self, v: Vec4) -> Vec4 { Vec4::new(self-v.x, self-v.y, self-v.z, self-v.t) } }
-impl Mul<Vec4> for f32 { type Output = Vec4; fn mul(self, v: Vec4) -> Vec4 { Vec4::new(self*v.x, self*v.y, self*v.z, self*v.t) } }
-impl Div<Vec4> for f32 { type Output = Vec4; fn div(self, v: Vec4) -> Vec4 { Vec4::new(self/v.x, self/v.y, self/v.z, self/v.t) } }
+impl Add<Vec4> for crate::vectorbase::Real { type Output = Vec4; fn add(self, v: Vec4) -> Vec4 { Vec4::new(self+v.x, self+v.y, self+v.z, self+v.t) } }
+impl Sub<Vec4> for crate::vectorbase::Real { type Output = Vec4; fn sub(self, v: Vec4) -> Vec4 { Vec4::new(self-v.x, self-v.y, self-v.z, self-v.t) } }
+impl Mul<Vec4> for crate::vectorbase::Real { type Output = Vec4; fn mul(self, v: Vec4) -> Vec4 { Vec4::new(self*v.x, self*v.y, self*v.z, self*v.t) } }
+impl Div<Vec4> for crate::vectorbase::Real { type Output = Vec4; fn div(self, v: Vec4) -> Vec4 { Vec4::new(self/v.x, self/v.y, self/v.z, self/v.t) } }
 
 pub fn dot4<S: Copy + Add<Output=S> + Mul<Output=S>>(t: Vector4D<S>, v: Vector4D<S>) -> S { t.x*v.x + t.y*v.y + t.z*v.z + t.t*v.t }
 pub fn norm_square4(v: Vec4) -> Real { dot4::<Real>(v, v) }
@@ -178,7 +179,7 @@ mod tests {
     }
     #[test] fn interpol4d_linear() {
         let size = Vec4i::new(2, 2, 2, 2);
-        let mut d = vec![0.0f32; 16];
+        let mut d = vec![0.0; 16];
         for t in 0..2 { for k in 0..2 { for j in 0..2 { for i in 0..2 {
             d[i + 2 * j + 4 * k + 8 * t] = i as Real + 10.0 * j as Real + 100.0 * k as Real + 1000.0 * t as Real;
         } } } }

@@ -4,14 +4,14 @@ use crate::kernel;
 use crate::particle::{BasicParticleSystem, ParticleDataImpl};
 use crate::vectorbase::{Real, Vec3};
 
-pub fn kn_simple_numpy_test(grid: &mut RealGrid, np: &[f32], scale: Real) {
+pub fn kn_simple_numpy_test(grid: &mut RealGrid, np: &[Real], scale: Real) {
     let (sx, sy, sz, is3) = (grid.get_size_x(), grid.get_size_y(), grid.get_size_z(), grid.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         let v = grid.get(i, j, k) + scale * np[(j * sx + i) as usize] as Real;
         grid.set(i, j, k, v);
     }
 }
-pub fn simple_numpy_test(grid: &mut RealGrid, np: &[f32], scale: Real) {
+pub fn simple_numpy_test(grid: &mut RealGrid, np: &[Real], scale: Real) {
     kn_simple_numpy_test(grid, np, scale);
 }
 
@@ -190,7 +190,7 @@ mod tests {
     #[test] fn numpy_test_kernel_exact() {
         let size = Vec3i::new(3, 2, 2);
         let mut grid = RealGrid::new(size, true);
-        let np: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let np: Vec<Real> = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         kn_simple_numpy_test(&mut grid, &np, 2.0);
         assert_eq!(grid[(0, 0, 0)], 2.0);
         assert_eq!(grid[(2, 0, 1)], 6.0);
@@ -205,7 +205,7 @@ mod tests {
         let mut parts = BasicParticleSystem::basic_new();
         parts.add_particle(Vec3::new(4.5, 4.5, 4.5));
         parts.add_particle(Vec3::new(4.5, 4.5, 4.5));
-        let mut fv = vec![-1.0f32; 81 * 2];
+        let mut fv = vec![-1.0; 81 * 2];
         extract_feature_vel(&mut fv, 81, 0, &parts, &vel, 2.0, None, 0, 1);
         for s in 0..27 {
             assert_eq!(fv[s * 3], 2.0);
@@ -217,18 +217,18 @@ mod tests {
         for k in 0..9 { for j in 0..9 { for i in 0..9 {
             phi.set(i, j, k, i as Real + 0.5);
         } } }
-        let mut fv2 = vec![-1.0f32; 54];
+        let mut fv2 = vec![-1.0; 54];
         extract_feature_phi(&mut fv2, 27, 0, &parts, &phi, 1.0, None, 0, 1);
         assert_eq!(fv2[0], 3.5);
         assert_eq!(fv2[13], 4.5);
         assert_eq!(fv2[26], 5.5);
         let mut flags = FlagGrid::flag_new(size, true);
         flags.set_const(TYPE_FLUID);
-        let mut fv3 = vec![-1.0f32; 54];
+        let mut fv3 = vec![-1.0; 54];
         extract_feature_geo(&mut fv3, 27, 0, &parts, &flags, 1.0, None, 0, 1);
         assert!(fv3.iter().all(|v| *v == 1.0));
         let ptype = PdataInt::from_data(vec![8, 0]);
-        let mut fv4 = vec![-1.0f32; 54];
+        let mut fv4 = vec![-1.0; 54];
         kn_extract_feature_geo(&parts, &mut fv4, 27, 0, &flags, 1.0, Some(&ptype), 8, 1);
         assert!(fv4[..27].iter().all(|v| *v == -1.0));
         assert!(fv4[27..].iter().all(|v| *v == 1.0));

@@ -27,7 +27,7 @@ fn mod_slow(x: i32, n: i32) -> i32 { let m = x % n; if m < 0 { m + n } else { m 
 fn downsample_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: usize) {
     let a = &A_COEFFS;
     for i in 0..n / 2 {
-        let mut acc = 0.0f32;
+        let mut acc = 0.0;
         for k in 2 * i - 16..2 * i + 16 {
             acc += a[(k - 2 * i + 16) as usize] * from[base + mod_fast128(k) * stride];
         }
@@ -37,7 +37,7 @@ fn downsample_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: us
 fn upsample_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: usize) {
     let pp = &P_COEFFS;
     for i in 0..n {
-        let mut acc = 0.0f32;
+        let mut acc = 0.0;
         for k in i / 2 - 1..i / 2 + 3 {
             acc += 0.5 * pp[(k - i / 2 + 1) as usize] * from[base + mod_slow(k, n / 2) as usize * stride];
         }
@@ -47,7 +47,7 @@ fn upsample_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: usiz
 fn downsample_neumann_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: usize) {
     let a = &A_COEFFS;
     for i in 0..n / 2 {
-        let mut acc = 0.0f32;
+        let mut acc = 0.0;
         for k in 2 * i - 16..2 * i + 16 {
             let fromval = if k < 0 { from[base] } else if k > n - 1 { from[base + ((n - 1) as usize) * stride] } else { from[base + k as usize * stride] };
             acc += a[(k - 2 * i + 16) as usize] * fromval;
@@ -58,7 +58,7 @@ fn downsample_neumann_at(from: &[Real], base: usize, to: &mut [Real], n: i32, st
 fn upsample_neumann_at(from: &[Real], base: usize, to: &mut [Real], n: i32, stride: usize) {
     let pp = &P_COEFFS;
     for i in 0..n {
-        let mut acc = 0.0f32;
+        let mut acc = 0.0;
         for k in i / 2 - 1..i / 2 + 3 {
             let fromval = if k > n / 2 - 1 { from[base + ((n / 2 - 1) as usize) * stride] } else if k < 0 { from[base] } else { from[base + k as usize * stride] };
             acc += 0.5 * pp[(k - i / 2 + 1) as usize] * fromval;
@@ -75,9 +75,9 @@ fn tile_f32_bytes(data: &[Real]) -> Vec<u8> {
 fn generate_tile() -> Vec<Real> {
     let n = NOISE_TILE_SIZE as usize;
     let n3d = N3 * 3;
-    let mut noise3 = vec![0.0f32; n3d];
-    let mut temp13 = vec![0.0f32; n3d];
-    let mut temp23 = vec![0.0f32; n3d];
+    let mut noise3 = vec![0.0; n3d];
+    let mut temp13 = vec![0.0; n3d];
+    let mut temp23 = vec![0.0; n3d];
     let mut rand = RandomStream::new(RANDOM_SEED as i64);
     for v in noise3.iter_mut() { *v = rand.get_rand_norm(0.0, 1.0); }
     for tile in 0..3usize {
@@ -126,9 +126,9 @@ fn get_tile(load_from_file: bool) -> &'static [Real] {
         if load_from_file {
             if let Ok(bytes) = std::fs::read("waveletNoiseTile.bin") {
                 if bytes.len() >= N3 * 3 * 4 {
-                    let mut v = vec![0.0f32; N3 * 3];
+                    let mut v = vec![0.0; N3 * 3];
                     for (i, out) in v.iter_mut().enumerate() {
-                        *out = f32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]);
+                        *out = f32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]]) as Real;
                     }
                     crate::deb_msg!(1, "Noise tile loaded from file waveletNoiseTile.bin");
                     return v;
@@ -159,7 +159,7 @@ pub fn w_noise(p: Vec3, data: &[Real]) -> Real {
     let mids = [(p.x - 0.5).ceil() as i32, (p.y - 0.5).ceil() as i32, (p.z - 0.5).ceil() as i32];
     let ts = [mids[0] as Real - (p.x - 0.5), mids[1] as Real - (p.y - 0.5), mids[2] as Real - (p.z - 0.5)];
     let w = [basis(ts[0]), basis(ts[1]), basis(ts[2])];
-    let mut result = 0.0f32;
+    let mut result = 0.0;
     for dz in -1..=1 {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -178,7 +178,7 @@ pub fn w_noise_dx(p: Vec3, data: &[Real]) -> Real {
     let wx = basis_d(ts[0]);
     let wy = basis(ts[1]);
     let wz = basis(ts[2]);
-    let mut result = 0.0f32;
+    let mut result = 0.0;
     for dz in -1..=1 {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -196,7 +196,7 @@ pub fn w_noise_vec(p: Vec3, data: &[Real]) -> Vec3 {
     let ts = [mids[0] as Real - (p.x - 0.5), mids[1] as Real - (p.y - 0.5), mids[2] as Real - (p.z - 0.5)];
     let w = [basis(ts[0]), basis(ts[1]), basis(ts[2])];
     let dw = [basis_d(ts[0]), basis_d(ts[1]), basis_d(ts[2])];
-    let mut neigh = [[[0.0f32; 3]; 3]; 3];
+    let mut neigh = [[[0.0; 3]; 3]; 3];
     for dz in -1..=1 {
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -207,7 +207,7 @@ pub fn w_noise_vec(p: Vec3, data: &[Real]) -> Vec3 {
     }
     let mut out = Vec3::ZERO;
     for axis in 0..3 {
-        let mut result = 0.0f32;
+        let mut result = 0.0;
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
@@ -299,9 +299,9 @@ impl WaveletNoiseField {
             for iy in 0..sy {
                 let base = (iz * sx * sy + iy * sx) as usize;
                 let src: Vec<Real> = input.data()[base..base + sx as usize].to_vec();
-                let mut down = vec![0.0f32; sx as usize];
+                let mut down = vec![0.0; sx as usize];
                 downsample_neumann_at(&src, 0, &mut down, sx, 1);
-                let mut up = vec![0.0f32; sx as usize];
+                let mut up = vec![0.0; sx as usize];
                 upsample_neumann_at(&down, 0, &mut up, sx, 1);
                 temp_in1.data_mut()[base..base + sx as usize].copy_from_slice(&down);
                 temp_in2.data_mut()[base..base + sx as usize].copy_from_slice(&up);
@@ -311,11 +311,11 @@ impl WaveletNoiseField {
             for ix in 0..sx {
                 let base = (iz * sx * sy + ix) as usize;
                 let stride = sx as usize;
-                let mut src = vec![0.0f32; sy as usize];
+                let mut src = vec![0.0; sy as usize];
                 for j in 0..sy as usize { src[j] = temp_in2.data_mut()[base + j * stride]; }
-                let mut down = vec![0.0f32; sy as usize];
+                let mut down = vec![0.0; sy as usize];
                 downsample_neumann_at(&src, 0, &mut down, sy, 1);
-                let mut up = vec![0.0f32; sy as usize];
+                let mut up = vec![0.0; sy as usize];
                 upsample_neumann_at(&down, 0, &mut up, sy, 1);
                 for j in 0..sy as usize {
                     temp_in1.data_mut()[base + j * stride] = down[j];
@@ -328,11 +328,11 @@ impl WaveletNoiseField {
                 for ix in 0..sx {
                     let base = (iy * sx + ix) as usize;
                     let stride = (sx * sy) as usize;
-                    let mut src = vec![0.0f32; sz as usize];
+                    let mut src = vec![0.0; sz as usize];
                     for k in 0..sz as usize { src[k] = temp_in2.data_mut()[base + k * stride]; }
-                    let mut down = vec![0.0f32; sz as usize];
+                    let mut down = vec![0.0; sz as usize];
                     downsample_neumann_at(&src, 0, &mut down, sz, 1);
-                    let mut up = vec![0.0f32; sz as usize];
+                    let mut up = vec![0.0; sz as usize];
                     upsample_neumann_at(&down, 0, &mut up, sz, 1);
                     for k in 0..sz as usize {
                         temp_in1.data_mut()[base + k * stride] = down[k];
@@ -362,7 +362,7 @@ impl WaveletNoiseField {
 mod tests {
     use super::*;
     #[test] fn noise_eval() {
-        let zero = vec![0.0f32; N3];
+        let zero = vec![0.0; N3];
         assert_eq!(w_noise(Vec3::new(10.3, 20.7, 5.1), &zero), 0.0);
         assert_eq!(w_noise_vec(Vec3::new(1.0, 2.0, 3.0), &zero), Vec3::ZERO);
         let f = WaveletNoiseField::new(Vec3i::new(32, 32, 32), true, 42, false);

@@ -35,28 +35,28 @@ impl GridPayload for i32 {
 }
 
 impl GridPayload for Real {
-    fn cell_size() -> usize { size_of::<Real>() }
+    fn cell_size() -> usize { size_of::<f32>() }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
-            out.extend_from_slice(&c.to_ne_bytes());
+            out.extend_from_slice(&(*c as f32).to_ne_bytes());
         }
     }
     fn read_cells(buf: &[u8], n: usize) -> Vec<Self> {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * Self::cell_size();
-            v.push(Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap()));
+            v.push(f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real);
         }
         v
     }
 }
 
 impl GridPayload for Vec3 {
-    fn cell_size() -> usize { 3 * size_of::<Real>() }
+    fn cell_size() -> usize { 3 * size_of::<f32>() }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
-                out.extend_from_slice(&s.to_ne_bytes());
+                out.extend_from_slice(&(s as f32).to_ne_bytes());
             }
         }
     }
@@ -64,9 +64,9 @@ impl GridPayload for Vec3 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * Self::cell_size();
-            let x = Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap());
-            let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
-            let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
+            let x = f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real;
+            let y = f32::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap()) as Real;
+            let z = f32::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap()) as Real;
             v.push(Vec3::new(x, y, z));
         }
         v
@@ -74,11 +74,11 @@ impl GridPayload for Vec3 {
 }
 
 impl GridPayload for Vec4 {
-    fn cell_size() -> usize { 4 * size_of::<Real>() }
+    fn cell_size() -> usize { 4 * size_of::<f32>() }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
-                out.extend_from_slice(&s.to_ne_bytes());
+                out.extend_from_slice(&(s as f32).to_ne_bytes());
             }
         }
     }
@@ -86,10 +86,10 @@ impl GridPayload for Vec4 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * Self::cell_size();
-            let x = Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap());
-            let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
-            let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
-            let t = Real::from_ne_bytes(buf[o + 12..o + 16].try_into().unwrap());
+            let x = f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real;
+            let y = f32::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap()) as Real;
+            let z = f32::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap()) as Real;
+            let t = f32::from_ne_bytes(buf[o + 12..o + 16].try_into().unwrap()) as Real;
             v.push(Vec4::new(x, y, z, t));
         }
         v
@@ -292,8 +292,10 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
 
 
 fn le_f32_at(b: &[u8], off: usize) -> Real {
-    Real::from_ne_bytes(b[off..off + 4].try_into().unwrap())
+    f32::from_ne_bytes(b[off..off + 4].try_into().unwrap()) as Real
 }
+
+const VOL_HEADER_SIZE: usize = 48;
 
 #[repr(C)]
 struct VolHeader {
@@ -323,7 +325,7 @@ impl VolHeader {
         }
     }
     fn to_bytes(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(size_of::<VolHeader>());
+        let mut v = Vec::with_capacity(VOL_HEADER_SIZE);
         v.extend_from_slice(&self.id);
         v.push(self.version);
         v.extend_from_slice(&self.encoding.to_ne_bytes());
@@ -332,18 +334,18 @@ impl VolHeader {
         v.extend_from_slice(&self.dim_z.to_ne_bytes());
         v.extend_from_slice(&self.channels.to_ne_bytes());
         for s in self.bbox_min.iter() {
-            v.extend_from_slice(&s.to_ne_bytes());
+            v.extend_from_slice(&(*s as f32).to_ne_bytes());
         }
         for s in self.bbox_max.iter() {
-            v.extend_from_slice(&s.to_ne_bytes());
+            v.extend_from_slice(&(*s as f32).to_ne_bytes());
         }
         v
     }
     fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() < size_of::<VolHeader>() {
+        if bytes.len() < VOL_HEADER_SIZE {
             return Err(Error::new("VolHeader: not enough bytes"));
         }
-        let b = &bytes[..size_of::<VolHeader>()];
+        let b = &bytes[..VOL_HEADER_SIZE];
         Ok(VolHeader {
             id: [b[0], b[1], b[2]],
             version: b[3],
@@ -372,16 +374,16 @@ pub fn write_grid_vol(name: &str, grid: &Grid<Real>) -> Result<(), Error> {
 
 pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
     let data = read_file_bytes(name, "readGridVol")?;
-    if data.len() < size_of::<VolHeader>() {
+    if data.len() < VOL_HEADER_SIZE {
         return Err(Error::new("readGridVol: file too short for volHeader"));
     }
-    let h = VolHeader::from_bytes(&data[..size_of::<VolHeader>()])?;
+    let h = VolHeader::from_bytes(&data[..VOL_HEADER_SIZE])?;
     if h.dim_x != grid.get_size_x() || h.dim_y != grid.get_size_y() || h.dim_z != grid.get_size_z() {
         return Err(Error::new(format!("readGridVol: grid dim doesn't match: {} vs {}x{}x{}", h.dim_x, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
     }
     let num = grid.data().len();
-    let expected = num * size_of::<Real>();
-    let payload = &data[size_of::<VolHeader>()..];
+    let expected = num * size_of::<f32>();
+    let payload = &data[VOL_HEADER_SIZE..];
     overlay_grid(grid, payload);
     if payload.len() < expected {
         return Err(Error::new(format!("readGridVol: stream length does not match, {} vs {}", expected, payload.len())));
@@ -1314,13 +1316,13 @@ mod tests {
 
     #[test]
     fn quantize_exact_values() {
-        let mut v = 1.3f32;
+        let mut v = 1.3;
         quantize_real(&mut v, 0.5);
         assert_eq!(v, 1.0);
-        let mut v = 1.8f32;
+        let mut v = 1.8;
         quantize_real(&mut v, 0.5);
         assert_eq!(v, 1.5);
-        let mut v = -1.3f32;
+        let mut v = -1.3;
         quantize_real(&mut v, 0.5);
         assert_eq!(v, -1.0);
         let mut g = Grid::<Real>::new(Vec3i::new(2, 1, 1), true);

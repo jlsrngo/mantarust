@@ -241,10 +241,10 @@ mod tests {
         let size = Vec3i::new(4, 3, 2);
         let mut d = vec![0.0; 24];
         let mut sum = vec![0.0; 24];
-        set_interpol(&mut d, size, 12, Vec3::new(0.5, 0.5, 0.5), 3.0f32, &mut sum);
+        set_interpol(&mut d, size, 12, Vec3::new(0.5, 0.5, 0.5), 3.0, &mut sum);
         assert!((sum[0] - 1.0).abs() < 1e-6); assert!((d[0] - 3.0).abs() < 1e-6);
         let mut d2 = vec![0.0; 24]; let mut s2 = vec![0.0; 24];
-        set_interpol(&mut d2, size, 12, Vec3::new(1.0, 1.0, 0.5), 2.0f32, &mut s2);
+        set_interpol(&mut d2, size, 12, Vec3::new(1.0, 1.0, 0.5), 2.0, &mut s2);
         let total: Real = s2.iter().sum();
         assert!((total - 1.0).abs() < 1e-5, "{total}");
     }
@@ -263,7 +263,7 @@ mod tests {
         assert!((tx - 1.0).abs() < 1e-5, "{tx}");
     }
     #[test] fn cubic_and_tangents() {
-        assert!((cubic_interp(0.5f32, &[0.0, 1.0, 2.0, 3.0]) - 1.5).abs() < 1e-6);
+        assert!((cubic_interp(0.5, &[0.0, 1.0, 2.0, 3.0]) - 1.5).abs() < 1e-6);
         let size = Vec3i::new(6, 6, 6);
         let d = lin_grid(6, 6, 6);
         let v = interpol_cubic(&d, size, 36, Vec3::new(2.5, 1.5, 1.5));

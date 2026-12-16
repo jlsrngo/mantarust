@@ -45,7 +45,7 @@ pub fn vortex_kernel(p: Vec3, vp: &[VortexParticleData], scale: Real) -> Vec3 {
         let z = dot(r, vort_norm);
         let e_phi = cross(r, vort_norm) / rlen;
         let rho2 = rlen2 - z * z;
-        let mut vortex = 0.0f32;
+        let mut vortex = 0.0;
         if rho2 > 1e-10 {
             vortex = strength * rho2.sqrt() * (rlen2 * -0.5 / sigma2).exp();
         }
@@ -98,7 +98,7 @@ mod tests {
     #[test] fn kernel_values() {
         let vp = vec![VortexParticleData::new(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), 1.0)];
         let u = vortex_kernel(Vec3::new(1.0, 0.0, 0.0), &vp, 1.0);
-        let expect = -2.0 * (-0.5f32).exp();
+        let expect = -2.0 * (-0.5 as Real).exp();
         assert!((u.y - expect).abs() < 1e-6, "{u:?} expect y={expect}");
         assert!(u.x.abs() < 1e-6 && u.z.abs() < 1e-6);
         assert_eq!(vortex_kernel(Vec3::new(10.0, 0.0, 0.0), &vp, 1.0), Vec3::ZERO);

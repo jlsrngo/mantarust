@@ -229,13 +229,13 @@ pub fn pdata_max_diff_real(a: &ParticleDataImpl<Real>, b: &ParticleDataImpl<Real
     if a.data.len() != b.data.len() {
         return Err(Error::new("pdataMaxDiff problem - different pdata sizes!"));
     }
-    Ok(a.data.iter().zip(b.data.iter()).map(|(x, y)| (*x - *y).abs()).fold(0.0f32, f32::max))
+    Ok(a.data.iter().zip(b.data.iter()).map(|(x, y)| (*x - *y).abs()).fold(0.0, Real::max))
 }
 pub fn pdata_max_diff_int(a: &ParticleDataImpl<i32>, b: &ParticleDataImpl<i32>) -> Result<Real, Error> {
     if a.data.len() != b.data.len() {
         return Err(Error::new("pdataMaxDiff problem - different pdata sizes!"));
     }
-    Ok(a.data.iter().zip(b.data.iter()).map(|(x, y)| (*x as f64 - *y as f64).abs() as Real).fold(0.0f32, f32::max))
+    Ok(a.data.iter().zip(b.data.iter()).map(|(x, y)| (*x as f64 - *y as f64).abs() as Real).fold(0.0, Real::max))
 }
 pub fn pdata_max_diff_vec3(a: &ParticleDataImpl<Vec3>, b: &ParticleDataImpl<Vec3>) -> Result<Real, Error> {
     if a.data.len() != b.data.len() {
@@ -251,7 +251,7 @@ pub fn pdata_max_diff_vec3(a: &ParticleDataImpl<Vec3>, b: &ParticleDataImpl<Vec3
 
 pub fn calc_center_of_mass(density: &RealGrid) -> Vec3 {
     let mut p = Vec3::ZERO;
-    let mut w = 0.0f32;
+    let mut w = 0.0;
     let (sx, sy, sz, is3) = (density.get_size_x(), density.get_size_y(), density.get_size_z(), density.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         let d = *density.get(i, j, k);
@@ -374,36 +374,36 @@ pub fn init_vortex_velocity(phi_obs: &RealGrid, vel: &mut VecGrid, center: Vec3,
 
 #[derive(Debug, Clone)]
 pub struct GaussianKernelCreator {
-    pub sigma: f32,
+    pub sigma: Real,
     pub dim: i32,
     pub mat_1d: Vec<Real>,
 }
 impl GaussianKernelCreator {
     pub fn new() -> Self { Self { sigma: 0.0, dim: 0, mat_1d: Vec::new() } }
-    pub fn with_sigma(sigma: f32, dim: i32) -> Self {
+    pub fn with_sigma(sigma: Real, dim: i32) -> Self {
         let mut g = Self::new();
         g.set_gaussian_sigma(sigma, dim);
         g
     }
-    pub fn get_weight_at_dis(&self, disx: f32, disy: f32) -> Real {
-        let m = 1.0 / ((2.0 * core::f32::consts::PI).sqrt() * self.sigma);
+    pub fn get_weight_at_dis(&self, disx: Real, disy: Real) -> Real {
+        let m = 1.0 / ((2.0 * crate::vectorbase::M_PI).sqrt() * self.sigma);
         m * (-(disx * disx + disy * disy) / (2.0 * self.sigma * self.sigma)).exp()
     }
-    pub fn get_weight_at_dis3(&self, disx: f32, disy: f32, disz: f32) -> Real {
-        let m = 1.0 / ((2.0 * core::f32::consts::PI).sqrt() * self.sigma);
+    pub fn get_weight_at_dis3(&self, disx: Real, disy: Real, disz: Real) -> Real {
+        let m = 1.0 / ((2.0 * crate::vectorbase::M_PI).sqrt() * self.sigma);
         m * (-(disx * disx + disy * disy + disz * disz) / (2.0 * self.sigma * self.sigma)).exp()
     }
-    pub fn set_gaussian_sigma(&mut self, sigma: f32, dim: i32) {
+    pub fn set_gaussian_sigma(&mut self, sigma: Real, dim: i32) {
         self.sigma = sigma;
         self.dim = if dim < 3 { (2.0 * 3.0 * sigma + 1.0) as i32 } else { dim };
         if self.dim < 3 { self.dim = 3; }
         if self.dim % 2 == 0 { self.dim += 1; }
         let s2 = self.sigma * self.sigma;
         let c = self.dim / 2;
-        let m = 1.0 / ((2.0 * core::f32::consts::PI).sqrt() * self.sigma);
+        let m = 1.0 / ((2.0 * crate::vectorbase::M_PI).sqrt() * self.sigma);
         self.mat_1d = vec![0.0; self.dim as usize];
         for i in 0..(self.dim + 1) / 2 {
-            let v = m * (-(i * i) as f32 / (2.0 * s2)).exp();
+            let v = m * (-(i * i) as Real / (2.0 * s2)).exp();
             self.mat_1d[(c + i) as usize] = v;
             self.mat_1d[(c - i) as usize] = v;
         }
@@ -441,7 +441,7 @@ pub fn kn_blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::M
         target.set(i, j, k, v);
     }
 }
-pub fn blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T> + crate::grid::GridCellType>(origin: &Grid<T>, target: &mut Grid<T>, sigma: f32) -> i32 {
+pub fn blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<Real, Output = T> + crate::grid::GridCellType>(origin: &Grid<T>, target: &mut Grid<T>, sigma: Real) -> i32 {
     let gk = GaussianKernelCreator::with_sigma(sigma, 0);
     let mut tmp = Grid::new(origin.get_size(), origin.is_3d());
     kn_blur_grid(origin, &mut tmp, &gk, 0);
@@ -452,7 +452,7 @@ pub fn blur_grid<T: Clone + Default + std::ops::Add<Output = T> + std::ops::Mul<
     }
     gk.dim
 }
-pub fn blur_real_grid(origin: &RealGrid, target: &mut RealGrid, sigma: f32) -> i32 {
+pub fn blur_real_grid(origin: &RealGrid, target: &mut RealGrid, sigma: Real) -> i32 {
     blur_grid(origin, target, sigma)
 }
 fn kn_blur_mac(gk: &GaussianKernelCreator, origin: &VecGrid, target: &mut VecGrid, cdir: i32) {
@@ -462,7 +462,7 @@ fn kn_blur_mac(gk: &GaussianKernelCreator, origin: &VecGrid, target: &mut VecGri
         target.set(i, j, k, v);
     }
 }
-pub fn blur_mac_grid(origin: &VecGrid, target: &mut VecGrid, sigma: f32) -> i32 {
+pub fn blur_mac_grid(origin: &VecGrid, target: &mut VecGrid, sigma: Real) -> i32 {
     let gk = GaussianKernelCreator::with_sigma(sigma, 0);
     let mut tmp = VecGrid::mac_new(origin.get_size(), origin.is_3d());
     kn_blur_mac(&gk, origin, &mut tmp, 0);

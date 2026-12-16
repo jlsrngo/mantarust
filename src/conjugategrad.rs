@@ -110,7 +110,7 @@ pub fn init_precondition_modified_incomp_cholesky2(flags: &FlagGrid, aprec: &mut
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         if !flags.is_fluid(i, j, k) { continue; }
         let idx = idx3(a0, i, j, k);
-        let (tau, sigma) = (0.97f32, 0.25f32);
+        let (tau, sigma) = (0.97, 0.25);
         let g = |gr: &RealGrid, off: i64| flat(gr, idx + off);
         let (aim, ajm, akm) = (g(ai, -x), g(aj, -y), g(ak, -z));
         let (pim, pjm, pkm) = (g(aprec, -x), g(aprec, -y), g(aprec, -z));

@@ -24,8 +24,8 @@ pub fn cubic_spline(h: Real, l: Real, dim: i32) -> Real {
     let (h2, h3) = (h * h, h * h * h);
     let c = [
         2.0 / (3.0 * h),
-        10.0 / (7.0 * core::f32::consts::PI * h2),
-        1.0 / (core::f32::consts::PI * h3),
+        10.0 / (7.0 * crate::vectorbase::M_PI * h2),
+        1.0 / (crate::vectorbase::M_PI * h3),
     ];
     let q = l / h;
     let cc = c[(dim - 1) as usize];
@@ -48,7 +48,7 @@ pub fn kn_flip_compute_secondary_particle_potentials(pot_ta: &mut RealGrid, pot_
         let xi = Vec3::new(i as Real, j as Real, k as Real) * scale_from_manta;
         let vi = v.get_centered(i, j, k) * scale_from_manta;
         let ni = normalized(*normal.get(i, j, k));
-        let (mut vdiff, mut kappa) = (0.0f32, 0.0f32);
+        let (mut vdiff, mut kappa) = (0.0, 0.0);
         let (mut count_fluid, mut count_max_fluid) = (0i32, 0i32);
         for x in i - radius..=i + radius {
             for y in j - radius..=j + radius {
@@ -103,7 +103,7 @@ fn ensure_len<T: Default>(pd: &mut ParticleDataImpl<T>, idx: usize) {
 #[allow(clippy::too_many_arguments)]
 pub fn kn_flip_sample_secondary_particles_more_cylinders(flags: &FlagGrid, v: &VecGrid, pts_sec: &mut BasicParticleSystem, v_sec: &mut ParticleDataImpl<Vec3>, l_sec: &mut ParticleDataImpl<Real>, l_min: Real, l_max: Real, pot_ta: &RealGrid, pot_wc: &RealGrid, pot_ke: &RealGrid, neighbor_ratio: &RealGrid, c_s: Real, c_b: Real, k_ta: Real, k_wc: Real, dt: Real, itype: i32) {
     let (sx, sy, sz, is3) = (flags.get_size_x(), flags.get_size_y(), flags.get_size_z(), flags.is_3d());
-    let radius = 0.25f32;
+    let radius = 0.25;
     RAND_MULTI.with(|rand| {
         let mut rand = rand.borrow_mut();
         for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
@@ -126,7 +126,7 @@ pub fn kn_flip_sample_secondary_particles_more_cylinders(flags: &FlagGrid, v: &V
                             let e2 = normalized(cross(e1, dir));
                             for _di in 0..n {
                                 let r = radius * rand.get_real().sqrt();
-                                let theta = rand.get_real() * 2.0 * core::f32::consts::PI;
+                                let theta = rand.get_real() * 2.0 * crate::vectorbase::M_PI;
                                 let hh = rand.get_real() * norm(vi * dt);
                                 let off = e1 * (r * theta.cos()) + e2 * (r * theta.sin());
                                 let mut xd = xi + off + normalized(vi) * hh;
@@ -171,7 +171,7 @@ pub fn kn_flip_sample_secondary_particles(flags: &FlagGrid, v: &VecGrid, pts_sec
             let e2 = normalized(cross(e1, dir));
             for _di in 0..n {
                 let r = 0.5 * rand.get_real().sqrt();
-                let theta = rand.get_real() * 2.0 * core::f32::consts::PI;
+                let theta = rand.get_real() * 2.0 * crate::vectorbase::M_PI;
                 let hh = rand.get_real() * norm(vi * dt);
                 let off = e1 * (r * theta.cos()) + e2 * (r * theta.sin());
                 let mut xd = xi + off + normalized(vi) * hh;
@@ -280,7 +280,7 @@ pub fn kn_flip_update_secondary_particles_cubic(pts_sec: &mut BasicParticleSyste
         let nr = *neighbor_ratio.get_pos(gp);
         let weighted_avg = |pts_ref: &BasicParticleSystem| -> Vec3 {
             let _ = pts_ref;
-            let (mut num, mut den) = (Vec3::ZERO, 0.0f32);
+            let (mut num, mut den) = (Vec3::ZERO, 0.0);
             for x in i - radius..=i + radius {
                 for y in j - radius..=j + radius {
                     for z in k - radius..=k + radius {
@@ -423,7 +423,7 @@ pub fn kn_flip_compute_potential_trapped_air(pot: &mut RealGrid, flags: &FlagGri
         if *flags.get(i, j, k) & itype == 0 { continue; }
         let xi = Vec3::new(i as Real, j as Real, k as Real) * scale_from_manta;
         let vi = v.get_centered(i, j, k) * scale_from_manta;
-        let mut vdiff = 0.0f32;
+        let mut vdiff = 0.0;
         for x in i - radius..=i + radius {
             for y in j - radius..=j + radius {
                 for z in k - radius..=k + radius {
@@ -466,7 +466,7 @@ pub fn kn_flip_compute_potential_wave_crest(pot: &mut RealGrid, flags: &FlagGrid
         let xi = Vec3::new(i as Real, j as Real, k as Real) * scale_from_manta;
         let vi = v.get_centered(i, j, k) * scale_from_manta;
         let ni = *normal.get(i, j, k);
-        let mut kappa = 0.0f32;
+        let mut kappa = 0.0;
         for x in i - radius..=i + radius {
             for y in j - radius..=j + radius {
                 for z in k - radius..=k + radius {

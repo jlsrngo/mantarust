@@ -33,7 +33,7 @@ impl PartLike for TurbulenceParticleData {
 }
 
 pub fn hsv2rgb(h: Real, s: Real, v: Real) -> Vec3 {
-    let (mut r, mut g, mut b) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut r, mut g, mut b) = (0.0, 0.0, 0.0);
     let i = (h * 6.0) as i32;
     let f = h * 6.0 - i as Real;
     let p = v * (1.0 - s);
@@ -94,7 +94,7 @@ impl TurbulenceParticleSystem {
         if alpha > 1.0 { alpha = 2.0 - alpha; }
         alpha = 1.0;
         const PERSISTENCE: Real = 0.56123;
-        let kmin = 1.5 * 0.1f32 * 0.1f32;
+        let kmin = 1.5 * 0.1 * 0.1;
         let inv_l0 = 1.0 / l0;
         for pi in 0..self.base.data.len() {
             let pos = self.base.data[pi].pos;

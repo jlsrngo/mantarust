@@ -178,7 +178,7 @@ mod tests {
         kn_compute_production(&vel, &vc, &ke, &eps, &mut prod, &mut nu_t, Some(&mut strain), 1.0);
         assert!((prod[(4, 4, 4)] - 0.54).abs() < 1e-6, "{}", prod[(4, 4, 4)]);
         assert!((nu_t[(4, 4, 4)] - 0.09).abs() < 1e-7);
-        assert!((strain[(4, 4, 4)] - 3.0f32.sqrt()).abs() < 1e-6);
+        assert!((strain[(4, 4, 4)] - (3.0 as Real).sqrt()).abs() < 1e-6);
         eps.set_const(0.0);
         kn_compute_production(&vel, &vc, &ke, &eps, &mut prod, &mut nu_t, Some(&mut strain), 1.0);
         assert_eq!(prod[(4, 4, 4)], 0.0);

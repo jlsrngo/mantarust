@@ -194,8 +194,8 @@ impl<T: Clone> Grid4d<T> {
 }
 impl Grid4d<Real> {
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = scalar_clamp(*c, min, max); } }
-    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
-    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-Real::MAX, Real::max) }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(Real::MAX, Real::min) }
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
 }
 impl Grid4d<i32> {
@@ -206,14 +206,14 @@ impl Grid4d<i32> {
 }
 impl Grid4d<Vec3> {
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = clamp_vec3(*c, Vec3::splat(min), Vec3::splat(max)); } }
-    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-f32::MAX, f32::max).sqrt() }
-    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(f32::MAX, f32::min).sqrt() }
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-Real::MAX, Real::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(Real::MAX, Real::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
 }
 impl Grid4d<Vec4> {
     pub fn clamp(&mut self, min: Real, max: Real) { for c in self.data.iter_mut() { *c = clamp_vec4(*c, Vec4::splat(min), Vec4::splat(max)); } }
-    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square4(*v)).fold(-f32::MAX, f32::max).sqrt() }
-    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square4(*v)).fold(f32::MAX, f32::min).sqrt() }
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square4(*v)).fold(-Real::MAX, Real::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square4(*v)).fold(Real::MAX, Real::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
 }
 

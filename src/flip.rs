@@ -151,7 +151,7 @@ pub fn test_init_grid_with_pos(grid: &mut RealGrid) {
 }
 
 pub fn calculate_radius_factor(grid: &RealGrid, factor: Real) -> Real {
-    (if grid.is_3d() { (3.0f32).sqrt() } else { (2.0f32).sqrt() }) * (factor + 0.01)
+    (if grid.is_3d() { (3.0 as Real).sqrt() } else { (2.0 as Real).sqrt() }) * (factor + 0.01)
 }
 
 pub fn adjust_number(parts: &mut BasicParticleSystem, vel: &VecGrid, flags: &FlagGrid, min_particles: i32, max_particles: i32, phi: &RealGrid, radius_factor: Real, narrow_band: Real, exclude: Option<&RealGrid>) {
@@ -285,7 +285,7 @@ pub fn compute_averaged_levelset_weight(parts: &BasicParticleSystem, index: &Gri
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         let grid_pos = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5);
         let mut phiv = radius;
-        let (mut wacc, mut racc) = (0.0f32, 0.0f32);
+        let (mut wacc, mut racc) = (0.0, 0.0);
         let mut pacc = Vec3::ZERO;
         for zj in k - rz..=k + rz {
             for yj in j - r..=j + r {
@@ -384,7 +384,7 @@ pub fn correct_levelset(phi: &mut RealGrid, pacc: &VecGrid, racc: &RealGrid, rad
             0.5 * (pacc.get(i, j, k + 1).z - pacc.get(i, j, k - 1).z));
         let ev = jac.eigenvalues();
         let max_ev = ev.x.max(ev.y).max(ev.z);
-        let mut correction = 1.0f32;
+        let mut correction = 1.0;
         if max_ev >= t_low {
             let t = (t_high - max_ev) / (t_high - t_low);
             correction = t * t * t - 3.0 * t * t + 3.0 * t;
@@ -651,8 +651,8 @@ mod tests {
         let size = Vec3i::new(9, 9, 9);
         let phi3 = RealGrid::new(size, true);
         let phi2 = RealGrid::new(Vec3i::new(9, 9, 1), false);
-        assert!((calculate_radius_factor(&phi3, 1.0) - 3.0f32.sqrt() * 1.01).abs() < 1e-6);
-        assert!((calculate_radius_factor(&phi2, 1.0) - 2.0f32.sqrt() * 1.01).abs() < 1e-6);
+        assert!((calculate_radius_factor(&phi3, 1.0) - (3.0 as Real).sqrt() * 1.01).abs() < 1e-6);
+        assert!((calculate_radius_factor(&phi2, 1.0) - (2.0 as Real).sqrt() * 1.01).abs() < 1e-6);
         let mut g = RealGrid::new(size, true);
         test_init_grid_with_pos(&mut g);
         assert_eq!(g[(3, 4, 0)], 5.0);

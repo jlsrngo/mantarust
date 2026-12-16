@@ -1,6 +1,9 @@
 
 use std::ops::{Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
+#[cfg(feature = "double-precision")]
+pub type Real = f64;
+#[cfg(not(feature = "double-precision"))]
 pub type Real = f32;
 pub const VECTOR_EPSILON: Real = 1e-6;
 pub const M_PI: Real = 3.1415926536;
@@ -34,9 +37,10 @@ impl<S: Copy> IndexMut<usize> for Vector3D<S> { fn index_mut(&mut self, i: usize
 
 impl Vec3 {
     pub const ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
-    pub const INVALID: Vec3 = Vec3 { x: f32::NAN, y: f32::NAN, z: f32::NAN };
+    pub const INVALID: Vec3 = Vec3 { x: Real::NAN, y: Real::NAN, z: Real::NAN };
     pub fn is_valid(self) -> bool { !self.x.is_nan() && !self.y.is_nan() && !self.z.is_nan() }
 }
+#[cfg(not(feature = "double-precision"))]
 impl Vector3D<f64> {
     pub const ZERO: Vector3D<f64> = Vector3D { x: 0.0, y: 0.0, z: 0.0 };
     pub const INVALID: Vector3D<f64> = Vector3D { x: f64::NAN, y: f64::NAN, z: f64::NAN };
@@ -78,10 +82,10 @@ macro_rules! vec_ops {
 }
 vec_ops!(f32); vec_ops!(f64); vec_ops!(i32);
 
-impl Add<Vec3> for f32 { type Output = Vec3; fn add(self, v: Vec3) -> Vec3 { Vec3::new(self+v.x, self+v.y, self+v.z) } }
-impl Sub<Vec3> for f32 { type Output = Vec3; fn sub(self, v: Vec3) -> Vec3 { Vec3::new(self-v.x, self-v.y, self-v.z) } }
-impl Mul<Vec3> for f32 { type Output = Vec3; fn mul(self, v: Vec3) -> Vec3 { Vec3::new(self*v.x, self*v.y, self*v.z) } }
-impl Div<Vec3> for f32 { type Output = Vec3; fn div(self, v: Vec3) -> Vec3 { Vec3::new(self/v.x, self/v.y, self/v.z) } }
+impl Add<Vec3> for Real { type Output = Vec3; fn add(self, v: Vec3) -> Vec3 { Vec3::new(self+v.x, self+v.y, self+v.z) } }
+impl Sub<Vec3> for Real { type Output = Vec3; fn sub(self, v: Vec3) -> Vec3 { Vec3::new(self-v.x, self-v.y, self-v.z) } }
+impl Mul<Vec3> for Real { type Output = Vec3; fn mul(self, v: Vec3) -> Vec3 { Vec3::new(self*v.x, self*v.y, self*v.z) } }
+impl Div<Vec3> for Real { type Output = Vec3; fn div(self, v: Vec3) -> Vec3 { Vec3::new(self/v.x, self/v.y, self/v.z) } }
 
 fn cmin<S: PartialOrd>(a: S, b: S) -> S { if a < b { a } else { b } }
 fn cmax<S: PartialOrd>(a: S, b: S) -> S { if a > b { a } else { b } }
@@ -108,13 +112,13 @@ pub fn vec_to_angle(v: Vec3, phi: &mut Real, theta: &mut Real) {
 pub fn reflect_vector(t: Vec3, n: Vec3) -> Vec3 { let nn = if dot(t, n) > 0.0 { -n } else { n }; t - nn * (2.0 * dot(nn, t)) }
 pub fn refract_vector(t: Vec3, normal: Vec3, nt: Real, nair: Real, ref_refl: &mut i32) -> Vec3 { let eta = nair/nt; let n = -dot(t, normal); let tt = 1.0 + eta*eta*(n*n-1.0); if tt < 0.0 { *ref_refl = 1; t } else { let tt2 = eta*n - tt.sqrt(); t*eta + normal*tt2 } }
 
-pub fn to_vec3<T: Copy>(v: &[T; 3]) -> Vec3 where f32: From<T> { Vec3::new(f32::from(v[0]), f32::from(v[1]), f32::from(v[2])) }
+pub fn to_vec3<T: Copy>(v: &[T; 3]) -> Vec3 where Real: From<T> { Vec3::new(Real::from(v[0]), Real::from(v[1]), Real::from(v[2])) }
 pub fn to_vec3i<T: Copy>(v: &[T; 3]) -> Vec3i where i32: From<T> { Vec3i::new(i32::from(v[0]), i32::from(v[1]), i32::from(v[2])) }
 pub fn to_vec3i3(v0: Real, v1: Real, v2: Real) -> Vec3i { Vec3i::new(v0 as i32, v1 as i32, v2 as i32) }
 pub fn to_vec3i_round(v: Vec3) -> Vec3i { Vec3i::new(v.x.round() as i32, v.y.round() as i32, v.z.round() as i32) }
 pub fn to_vec3i_checked(v: Vec3) -> Result<Vec3i, String> { let mut ret = Vec3i::ZERO; for i in 0..3 { let a = v[i]; if (a-(a+0.5).floor()).abs() > 1e-5 { return Err("argument is not an int, cannot convert".into()); } ret[i] = (a+0.5) as i32; } Ok(ret) }
 pub fn to_vec3d(v: Vec3) -> Vector3D<f64> { Vector3D::new(v.x as f64, v.y as f64, v.z as f64) }
-pub fn to_vec3f(v: Vector3D<f64>) -> Vec3 { Vec3::new(v.x as f32, v.y as f32, v.z as f32) }
+pub fn to_vec3f(v: Vector3D<f64>) -> Vec3 { Vec3::new(v.x as Real, v.y as Real, v.z as Real) }
 fn clamp1(val: Real, vmin_: Real, vmax_: Real) -> Real { if val < vmin_ { vmin_ } else if val > vmax_ { vmax_ } else { val } }
 pub fn clamp_vec3(a: Vec3, b: Vec3, c: Vec3) -> Vec3 { Vec3::new(clamp1(a.x,b.x,c.x), clamp1(a.y,b.y,c.y), clamp1(a.z,b.z,c.z)) }
 fn sd(a: Real, b: Real) -> Real { if b != 0.0 { a/b } else { a } }

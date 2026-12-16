@@ -93,7 +93,7 @@ pub fn copy_grid_to_array_levelset_f32(source: &RealGrid, target: &mut [f32], di
 pub fn copy_array_to_grid_vec3_f32(source: &[f32], dims: [usize; 3], target: &mut VecGrid) {
     check_dims_vector(dims, target.get_size(), source.len());
     for idx in 0..target.len() {
-        target.data_mut()[idx] = Vec3::new(source[idx * 3], source[idx * 3 + 1], source[idx * 3 + 2]);
+        target.data_mut()[idx] = Vec3::new(source[idx * 3] as Real, source[idx * 3 + 1] as Real, source[idx * 3 + 2] as Real);
     }
 }
 pub fn copy_array_to_grid_vec3_f64(source: &[f64], dims: [usize; 3], target: &mut VecGrid) {
@@ -105,9 +105,9 @@ pub fn copy_array_to_grid_vec3_f64(source: &[f64], dims: [usize; 3], target: &mu
 pub fn copy_grid_to_array_vec3_f32(source: &VecGrid, target: &mut [f32], dims: [usize; 3]) {
     check_dims_vector(dims, source.get_size(), target.len());
     for (idx, v) in source.data().iter().enumerate() {
-        target[idx * 3] = v.x;
-        target[idx * 3 + 1] = v.y;
-        target[idx * 3 + 2] = v.z;
+        target[idx * 3] = v.x as f32;
+        target[idx * 3 + 1] = v.y as f32;
+        target[idx * 3 + 2] = v.z as f32;
     }
 }
 pub fn copy_grid_to_array_vec3_f64(source: &VecGrid, target: &mut [f64], dims: [usize; 3]) {
@@ -209,12 +209,12 @@ mod tests {
         copy_array_to_grid_vec3_f32(&arr, [1, 2, 2], &mut grid2);
         assert_eq!(grid.data(), grid2.data());
         let pd = PdataReal::from_data(vec![1.0, 2.0, 3.0]);
-        let mut rout = vec![0.0f32; 3];
+        let mut rout = vec![0.0; 3];
         copy_pdata_to_array_real(&pd, &mut rout);
         assert_eq!(rout, vec![1.0, 2.0, 3.0]);
-        let mut out = vec![0.0f32; 3];
+        let mut out = vec![0.0; 3];
         let mut pdv = PdataVec3::from_data(vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]);
-        let mut flat = vec![0.0f32; 6];
+        let mut flat = vec![0.0; 6];
         copy_pdata_to_array_vec3(&pdv, &mut flat);
         assert_eq!(flat, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         copy_array_to_pdata_vec3(&flat, &mut pdv);

@@ -351,8 +351,8 @@ impl Grid<Real> {
         assert_eq!(a.len(), self.len(), "join size mismatch");
         for (c, o) in self.data.iter_mut().zip(a.data.iter()) { *c = if keep_max { (*c).max(*o) } else { (*c).min(*o) }; }
     }
-    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
-    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-Real::MAX, Real::max) }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(Real::MAX, Real::min) }
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
 }
 impl Grid<i32> {
@@ -374,8 +374,8 @@ impl Grid<Vec3> {
             *c = Vec3::splat(if keep_max { a1.max(b1) } else { a1.min(b1) });
         }
     }
-    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-f32::MAX, f32::max).sqrt() }
-    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(f32::MAX, f32::min).sqrt() }
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(-Real::MAX, Real::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| norm_square(*v)).fold(Real::MAX, Real::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
 }
 
@@ -450,7 +450,7 @@ mod grid_ops_tests {
         vv.set(0, 0, 0, Vec3::new(3.0, 4.0, 0.0)); vv.set(1, 0, 0, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(vv.get_max(), 5.0); assert_eq!(vv.get_min(), 1.0);
         let empty = RealGrid::from_vec(Vec3i::new(0, 0, 0), false, vec![]);
-        assert_eq!(empty.get_max(), -f32::MAX); assert_eq!(empty.get_min(), f32::MAX);
+        assert_eq!(empty.get_max(), -Real::MAX); assert_eq!(empty.get_min(), Real::MAX);
     }
     #[test] fn l1_l2_maxdiff() {
         let mut g = RealGrid::new(Vec3i::new(3, 3, 3), true); g.set_const(2.0);

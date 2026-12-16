@@ -44,7 +44,7 @@ pub fn kn_interpolate_mac_grid(target: &mut VecGrid, source: &VecGrid, source_fa
         let pos = Vec3::new(i as Real, j as Real, k as Real) * source_factor + off;
         let vx = source.get_interpolated_hi(pos - Vec3::new(0.5, 0.0, 0.0), order_space)?[0];
         let vy = source.get_interpolated_hi(pos - Vec3::new(0.0, 0.5, 0.0), order_space)?[1];
-        let mut vz = 0.0f32;
+        let mut vz = 0.0;
         if source.is_3d() {
             vz = source.get_interpolated_hi(pos - Vec3::new(0.0, 0.0, 0.5), order_space)?[2];
         }
@@ -90,7 +90,7 @@ pub fn kn_apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &Wavel
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         if !flags.is_fluid(i, j, k) { continue; }
         let pos_i = Vec3::new(i as Real, j as Real, k as Real);
-        let mut w = 1.0f32;
+        let mut w = 1.0;
         if let Some(wg) = weight {
             w = if !uv_interpol { *wg.get(i, j, k) } else { wg.get_interpolated(pos_i * source_factor) };
         }
@@ -127,7 +127,7 @@ pub fn apply_noise_vec3(flags: &FlagGrid, target: &mut VecGrid, noise: &WaveletN
 pub fn kn_apply_compute_energy(flags: &FlagGrid, vel: &VecGrid, energy: &mut RealGrid) {
     let (sx, sy, sz, is3) = (energy.get_size_x(), energy.get_size_y(), energy.get_size_z(), energy.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
-        let mut e = 0.0f32;
+        let mut e = 0.0;
         if flags.is_fluid(i, j, k) {
             let v = vel.get_centered(i, j, k);
             e = 0.5 * (v.x * v.x + v.y * v.y + v.z * v.z);

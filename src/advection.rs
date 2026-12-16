@@ -142,13 +142,13 @@ pub trait ClampVal: Clone {
     fn out_of_range(&self, minv: &Self, maxv: &Self) -> bool;
 }
 impl ClampVal for Real {
-    fn init_minmax() -> (Self, Self) { (f32::MAX, -f32::MAX) }
+    fn init_minmax() -> (Self, Self) { (Real::MAX, -Real::MAX) }
     fn update_minmax(&mut self, maxv: &mut Self, val: &Self) { if *val < *self { *self = *val; } if *val > *maxv { *maxv = *val; } }
     fn clamp_to(&self, minv: &Self, maxv: &Self) -> Self { scalar_clamp(*self, *minv, *maxv) }
     fn out_of_range(&self, minv: &Self, maxv: &Self) -> bool { *self < *minv || *self > *maxv }
 }
 impl ClampVal for Vec3 {
-    fn init_minmax() -> (Self, Self) { (Vec3::splat(f32::MAX), Vec3::splat(-f32::MAX)) }
+    fn init_minmax() -> (Self, Self) { (Vec3::splat(Real::MAX), Vec3::splat(-Real::MAX)) }
     fn update_minmax(&mut self, maxv: &mut Self, val: &Self) {
         self.x.update_minmax(&mut maxv.x, &val.x);
         self.y.update_minmax(&mut maxv.y, &val.y);
@@ -215,7 +215,7 @@ pub fn do_clamp_component<T: ClampVal + Default>(grid_upper: Vec3i, flags: &Flag
 }
 
 pub fn do_clamp_component_mac(c: usize, flags: &FlagGrid, grid_upper: Vec3i, dst: Real, orig: &VecGrid, fwd: Real, pos: Vec3, vel: Vec3, clamp_mode: i32) -> Real {
-    let (mut minv, mut maxv) = (f32::MAX, -f32::MAX);
+    let (mut minv, mut maxv) = (Real::MAX, -Real::MAX);
     let mut positions = [Vec3i::ZERO, Vec3i::ZERO];
     let mut num_pos = 1;
     positions[0] = Vec3i::new((pos.x - vel.x) as i32, (pos.y - vel.y) as i32, (pos.z - vel.z) as i32);
@@ -327,7 +327,7 @@ pub fn extrapolate_vel_convective_bc(flags: &FlagGrid, vel: &VecGrid, vel_dst: &
         for c in 0..dim {
             let (mut low, mut up) = (cur, cur);
             let (mut fl_low, mut fl_up) = (cur, cur);
-            let factor = time_step * 1.0f32.max(bulk_vel[c]);
+            let factor = time_step * (1.0 as Real).max(bulk_vel[c]);
             low[c] = cur[c] - 1; fl_low[c] = cur[c] - 1;
             up[c] = cur[c] + 1; fl_up[c] = cur[c] + 1;
             for _d in 0..2 {
@@ -359,7 +359,7 @@ pub fn extrapolate_vel_convective_bc(flags: &FlagGrid, vel: &VecGrid, vel_dst: &
 
 pub fn apply_outflow_bc(flags: &FlagGrid, vel: &mut VecGrid, vel_prev: &VecGrid, time_step: Real) {
     let mut vel_dst = VecGrid::mac_new(vel.get_size(), vel.is_3d());
-    extrapolate_vel_convective_bc(flags, vel, &mut vel_dst, vel_prev, (1.0f32).max(time_step * 4.0));
+    extrapolate_vel_convective_bc(flags, vel, &mut vel_dst, vel_prev, (1.0 as Real).max(time_step * 4.0));
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         if flags.is_outflow(i, j, k) {

@@ -31,7 +31,7 @@ pub fn smooth_mesh(mesh: &mut Mesh, strength: Real, steps: i32, min_length: Real
             if visited[node as usize] { continue; }
             let pos = mesh.nodes[node as usize].pos;
             let mut dx = Vec3::ZERO;
-            let mut total_len = 0.0f32;
+            let mut total_len = 0.0;
             let ring: Vec<i32> = mesh.ring(node).nodes.iter().copied().collect();
             for nb in ring {
                 let edge = mesh.nodes[nb as usize].pos - pos;
@@ -254,7 +254,7 @@ pub fn subdivide_mesh(mesh: &mut Mesh, min_angle: Real, min_length: Real, max_le
             }
             let area_a1 = mesh.get_face_area(tri_a1);
             let area_a2 = mesh.get_face_area(tri_a2);
-            let (mut area_b1, mut area_b2) = (0.0f32, 0.0f32);
+            let (mut area_b1, mut area_b2) = (0.0, 0.0);
             if have_b {
                 area_b1 = mesh.get_face_area(tri_b1);
                 area_b2 = mesh.get_face_area(tri_b2);
@@ -386,7 +386,7 @@ mod tests {
         let mut m = fan_mesh();
         for n in 1..5 { m.nodes[n as usize].flags |= NF_FIXED; }
         let (orig_vol, orig_cm) = m.compute_center_of_mass();
-        let len = (0.51f32).sqrt();
+        let len = (0.51 as Real).sqrt();
         let temp_z = 0.1 + (-0.4 / len) * (0.5 / (4.0 * len));
         let mut expect_mesh = fan_mesh();
         expect_mesh.nodes[0].pos = Vec3::new(0.5, 0.5, temp_z);
@@ -424,11 +424,11 @@ mod tests {
         let mut m = Mesh::new();
         s.generate_mesh(&mut m).unwrap();
         let (n0, t0) = (m.num_nodes(), m.num_tris());
-        let max_length = 0.15f32;
+        let max_length = 0.15;
         subdivide_mesh(&mut m, 0.0, 0.0, max_length, false);
         assert!(m.num_tris() > t0, "tris {} -> {}", t0, m.num_tris());
         assert!(m.num_nodes() > n0);
-        let mut worst = 0.0f32;
+        let mut worst: Real = 0.0;
         for t in 0..m.num_tris() {
             for e in 0..3 {
                 worst = worst.max(norm(m.get_edge(t, e)));

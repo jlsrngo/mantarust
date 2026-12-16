@@ -51,17 +51,17 @@ fn overlay_particles(parts: &mut Vec<BasicParticleData>, payload: &[u8]) {
     }
     let mut bytes = Vec::with_capacity(total);
     for p in parts.iter() {
-        bytes.extend_from_slice(&p.pos.x.to_ne_bytes());
-        bytes.extend_from_slice(&p.pos.y.to_ne_bytes());
-        bytes.extend_from_slice(&p.pos.z.to_ne_bytes());
+        bytes.extend_from_slice(&(p.pos.x as f32).to_ne_bytes());
+        bytes.extend_from_slice(&(p.pos.y as f32).to_ne_bytes());
+        bytes.extend_from_slice(&(p.pos.z as f32).to_ne_bytes());
         bytes.extend_from_slice(&p.flag.to_ne_bytes());
     }
     bytes[..n].copy_from_slice(&payload[..n]);
     for (i, p) in parts.iter_mut().enumerate() {
         let o = i * PART_SYS_SIZE;
-        let x = Real::from_ne_bytes(bytes[o..o + 4].try_into().unwrap());
-        let y = Real::from_ne_bytes(bytes[o + 4..o + 8].try_into().unwrap());
-        let z = Real::from_ne_bytes(bytes[o + 8..o + 12].try_into().unwrap());
+        let x = f32::from_ne_bytes(bytes[o..o + 4].try_into().unwrap()) as Real;
+        let y = f32::from_ne_bytes(bytes[o + 4..o + 8].try_into().unwrap()) as Real;
+        let z = f32::from_ne_bytes(bytes[o + 8..o + 12].try_into().unwrap()) as Real;
         let flag = i32::from_ne_bytes(bytes[o + 12..o + 16].try_into().unwrap());
         p.pos = Vec3::new(x, y, z);
         p.flag = flag;
@@ -75,9 +75,9 @@ pub fn write_particles_uni(name: &str, parts: &ParticleSystem<BasicParticleData>
     let mut data = b"PB02".to_vec();
     data.extend_from_slice(&head.to_bytes());
     for p in &parts.data {
-        data.extend_from_slice(&p.pos.x.to_ne_bytes());
-        data.extend_from_slice(&p.pos.y.to_ne_bytes());
-        data.extend_from_slice(&p.pos.z.to_ne_bytes());
+        data.extend_from_slice(&(p.pos.x as f32).to_ne_bytes());
+        data.extend_from_slice(&(p.pos.y as f32).to_ne_bytes());
+        data.extend_from_slice(&(p.pos.z as f32).to_ne_bytes());
         data.extend_from_slice(&p.flag.to_ne_bytes());
     }
     write_gz_bytes(name, &data, "writeParticlesUni")
@@ -146,19 +146,20 @@ impl PdataCell for Real {
     const DISK_BYTES_PER_ELEMENT: usize = 4;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
-            out.extend_from_slice(&c.to_ne_bytes());
+            out.extend_from_slice(&(*c as f32).to_ne_bytes());
         }
     }
     fn read_cells(buf: &[u8], n: usize) -> Vec<Self> {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 4;
-            v.push(Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap()));
+            v.push(f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real);
         }
         v
     }
 }
 
+#[cfg(not(feature = "double-precision"))]
 impl PdataCell for f64 {
     const DISK_BYTES_PER_ELEMENT: usize = 4;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
@@ -171,7 +172,7 @@ impl PdataCell for f64 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 4;
-            v.push(Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as f64);
+            v.push(f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real as f64);
         }
         v
     }
@@ -182,7 +183,7 @@ impl PdataCell for Vec3 {
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
-                out.extend_from_slice(&s.to_ne_bytes());
+                out.extend_from_slice(&(s as f32).to_ne_bytes());
             }
         }
     }
@@ -190,9 +191,9 @@ impl PdataCell for Vec3 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 12;
-            let x = Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap());
-            let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
-            let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
+            let x = f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real;
+            let y = f32::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap()) as Real;
+            let z = f32::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap()) as Real;
             v.push(Vec3::new(x, y, z));
         }
         v
@@ -293,9 +294,9 @@ mod tests {
         let mut data = b"PB02".to_vec();
         data.extend_from_slice(&head.to_bytes());
         for (p, f) in [(Vec3::new(1.0, 2.0, 3.0), PDELETE), (Vec3::new(4.0, 5.0, 6.0), PNEW)] {
-            data.extend_from_slice(&p.x.to_ne_bytes());
-            data.extend_from_slice(&p.y.to_ne_bytes());
-            data.extend_from_slice(&p.z.to_ne_bytes());
+            data.extend_from_slice(&(p.x as f32).to_ne_bytes());
+            data.extend_from_slice(&(p.y as f32).to_ne_bytes());
+            data.extend_from_slice(&(p.z as f32).to_ne_bytes());
             data.extend_from_slice(&f.to_ne_bytes());
         }
         let path = temp_path("mantarust_parts_fixture.gz");
@@ -395,7 +396,7 @@ mod tests {
         assert_eq!(as_f64.data, vec![2.5]);
         let mut as_real = ParticleDataImpl::<Real>::new();
         read_pdata_uni(&path, &mut as_real).unwrap();
-        assert_eq!(as_real.data, vec![2.5f32]);
+        assert_eq!(as_real.data, vec![2.5]);
     }
 
     #[test]

@@ -251,7 +251,7 @@ impl SurfaceTurbulenceState {
 
 pub fn init_fines(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, surf: &mut BasicParticleSystem, flags: &FlagGrid) {
     let p = &state.params;
-    let discretization = (core::f32::consts::PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
+    let discretization = (crate::vectorbase::M_PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
     let dtheta = 2.0 * p.mean_fine_distance / (p.outer_radius + p.inner_radius);
     let outer_radius2 = p.outer_radius * p.outer_radius;
     surf.clear();
@@ -270,9 +270,9 @@ pub fn init_fines(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, 
             }
             if near_surface {
                 for i in 0..=discretization / 2 {
-                    let discretization2 = (2.0 * core::f32::consts::PI * (i as Real * dtheta).sin() / dtheta).floor() + 1.0;
-                    let mut phi = 0.0f32;
-                    while phi < 2.0 * core::f32::consts::PI {
+                    let discretization2 = (2.0 * crate::vectorbase::M_PI * (i as Real * dtheta).sin() / dtheta).floor() + 1.0;
+                    let mut phi = 0.0;
+                    while phi < 2.0 * crate::vectorbase::M_PI {
                         let theta = i as Real * dtheta;
                         let normal = Vec3::new(theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin());
                         let position = pos + normal * p.outer_radius;
@@ -287,7 +287,7 @@ pub fn init_fines(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, 
                         if valid {
                             surf.add_particle(position);
                         }
-                        phi += 2.0 * core::f32::consts::PI / discretization2;
+                        phi += 2.0 * crate::vectorbase::M_PI / discretization2;
                     }
                 }
             }
@@ -300,7 +300,7 @@ pub fn advect_surface_points(state: &SurfaceTurbulenceState, surf: &mut BasicPar
     for idx in 0..surf.size() {
         if surf.is_active(idx) {
             let mut avg_displacement = Vec3::ZERO;
-            let mut total_weight = 0.0f32;
+            let mut total_weight = 0.0;
             let pos = surf.get_pos(idx);
             for idn in neighbor_ids(&state.accel_coarse, p.res, pos, 2.0 * p.outer_radius) {
                 let idn_u = idn as usize;
@@ -324,7 +324,7 @@ pub fn advect_surface_points(state: &SurfaceTurbulenceState, surf: &mut BasicPar
 
 pub fn compute_constraint_level(state: &SurfaceTurbulenceState, coarse: &BasicParticleSystem, pos: Vec3) -> Real {
     let p = &state.params;
-    let mut lvl = 0.0f32;
+    let mut lvl = 0.0;
     for idn in neighbor_ids(&state.accel_coarse, p.res, pos, 1.5 * p.outer_radius) {
         if idn >= 0 && (idn as i64) < coarse.size() && coarse.is_active(idn as i64) {
             lvl += (-p.constraint_a * norm_square(coarse.get_pos(idn as i64) - pos)).exp();
@@ -388,7 +388,7 @@ pub fn compute_surface_normals(state: &SurfaceTurbulenceState, surf: &BasicParti
         let gradient = compute_constraint_gradient(state, coarse, pos);
         let n = normalized(gradient);
         let (t1, t2) = tangent_frame(n);
-        let mut s = [0.0f32; 9];
+        let mut s = [0.0; 9];
         for idn in neighbor_ids(&state.accel_surface, p.res, pos, p.normal_radius) {
             if idn < 0 || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             for gpos in ghost_positions(p, surf.get_pos(idn as i64), p.normal_radius) {
@@ -500,7 +500,7 @@ pub fn compute_surface_densities(state: &mut SurfaceTurbulenceState, surf: &Basi
     for idx in 0..n {
         let pos = surf.get_pos(idx as i64);
         let ids = neighbor_ids(&state.accel_surface, p.res, pos, p.normal_radius);
-        let mut density = 0.0f32;
+        let mut density = 0.0;
         for idn in ids {
             if idn < 0 || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             for gpos in ghost_positions(&p, surf.get_pos(idn as i64), p.normal_radius) {
@@ -522,7 +522,7 @@ pub fn compute_surface_displacements(state: &mut SurfaceTurbulenceState, surf: &
         let ids = neighbor_ids(&state.accel_surface, p.res, pos, p.normal_radius);
         let mut displacement_normal = Vec3::ZERO;
         let mut displacement_tangent = Vec3::ZERO;
-        let mut w_total = 0.0f32;
+        let mut w_total = 0.0;
         for idn in ids {
             if idn < 0 || idn as usize >= normals.data.len() || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             for (gpos, g_normal) in ghost_positions_normals(&p, surf.get_pos(idn as i64), normals.data[idn as usize], p.normal_radius) {
@@ -594,7 +594,7 @@ pub fn interpolate_new_wave_data(state: &SurfaceTurbulenceState, surf: &BasicPar
             let pos = surf.get_pos(idx as i64);
             wave_h.data[idx] = 0.0;
             wave_dt_h.data[idx] = 0.0;
-            let mut w_total = 0.0f32;
+            let mut w_total = 0.0;
             for idn in neighbor_ids(&state.accel_surface, p.res, pos, p.tangent_radius) {
                 if idn < 0 || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
                 if surf.get_status(idn as i64) & PNEW != 0 { continue; }
@@ -657,7 +657,7 @@ pub fn compute_surface_wave_normal(state: &mut SurfaceTurbulenceState, surf: &Ba
         let nvec = normalized(normals.data[idx]);
         let (t1, t2) = tangent_frame(nvec);
         let ids = neighbor_ids(&state.accel_surface, p.res, pos, p.tangent_radius);
-        let mut s = [0.0f32; 9];
+        let mut s = [0.0; 9];
         for idn in ids {
             if idn < 0 || idn as usize >= wave_h.data.len() || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             for gpos in ghost_positions(&p, surf.get_pos(idn as i64), p.tangent_radius) {
@@ -693,8 +693,8 @@ pub fn compute_surface_wave_laplacians(state: &mut SurfaceTurbulenceState, surf:
             state.temp_surface_float[idx] = 0.0;
         } else {
             let ids = neighbor_ids(&state.accel_surface, p.res, p_pos, p.tangent_radius);
-            let mut laplacian = 0.0f32;
-            let mut w_total = 0.0f32;
+            let mut laplacian = 0.0;
+            let mut w_total = 0.0;
             for idn in ids {
                 if idn < 0 || idn as usize >= wave_h.data.len() || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
                 let nh = wave_h.data[idn as usize];
@@ -741,8 +741,8 @@ pub fn compute_surface_curvature(state: &mut SurfaceTurbulenceState, surf: &Basi
         let p_pos = surf.get_pos(idx as i64);
         let p_normal = normals.data[idx];
         let ids = neighbor_ids(&state.accel_surface, p.res, p_pos, p.normal_radius);
-        let mut w_total = 0.0f32;
-        let mut curv = 0.0f32;
+        let mut w_total = 0.0;
+        let mut curv = 0.0;
         for idn in ids {
             if idn < 0 || idn as usize >= normals.data.len() || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             for (gpos, g_normal) in ghost_positions_normals(&p, surf.get_pos(idn as i64), normals.data[idn as usize], p.normal_radius) {
@@ -766,8 +766,8 @@ pub fn smooth_curvature(state: &SurfaceTurbulenceState, surf: &BasicParticleSyst
     for idx in 0..surf.size() as usize {
         ensure_len(wave_source, idx);
         let p_pos = surf.get_pos(idx as i64);
-        let mut curv = 0.0f32;
-        let mut w_total = 0.0f32;
+        let mut curv = 0.0;
+        let mut w_total = 0.0;
         for idn in neighbor_ids(&state.accel_surface, p.res, p_pos, p.normal_radius) {
             if idn < 0 || idn as usize >= state.temp_surface_float.len() || idn as i64 >= surf.size() || !surf.is_active(idn as i64) { continue; }
             let w = weight_surface_normal(p, norm(p_pos - surf.get_pos(idn as i64)));
@@ -830,7 +830,7 @@ pub fn set_params(state: &mut SurfaceTurbulenceState, res: i32, outer_radius: Re
     p.wave_seeding_curvature_threshold_region_radius = thresh_radius;
     p.wave_seed_step_size_ratio_of_max = step_ratio;
     p.inner_radius = outer_radius / 2.0;
-    p.mean_fine_distance = core::f32::consts::PI * (outer_radius + p.inner_radius) / surface_density as Real;
+    p.mean_fine_distance = crate::vectorbase::M_PI * (outer_radius + p.inner_radius) / surface_density as Real;
     let w = exponential_weight(outer_radius + p.inner_radius, outer_radius, 2.0);
     p.constraint_a = (2.0 / (1.0 + w)).ln() / (((outer_radius + p.inner_radius) / 2.0).powi(2) - p.inner_radius * p.inner_radius);
     p.normal_radius = 0.5 * (outer_radius + p.inner_radius);
@@ -941,7 +941,7 @@ mod tests {
         assert_eq!(triangular_weight(0.5, 1.0), 0.5);
         assert_eq!(exponential_weight(2.0, 1.0, 2.0), 0.0);
         assert_eq!(exponential_weight(0.0, 1.0, 2.0), 1.0);
-        assert!((exponential_weight(1.0, 1.0, 2.0) - (-2.0f32).exp()).abs() < 1e-7);
+        assert!((exponential_weight(1.0, 1.0, 2.0) - (-2.0 as Real).exp()).abs() < 1e-7);
         assert_eq!(smoothstep(0.0, 1.0, 0.5), 0.5);
         assert_eq!(smoothstep(0.0, 1.0, 0.0), 0.0);
         assert_eq!(smoothstep(0.0, 1.0, 1.0), 1.0);
@@ -949,9 +949,9 @@ mod tests {
         let s = test_state();
         let p = &s.params;
         assert_eq!(p.inner_radius, 0.5);
-        let expect_mean = core::f32::consts::PI * 1.5 / 20.0;
+        let expect_mean = crate::vectorbase::M_PI * 1.5 / 20.0;
         assert!((p.mean_fine_distance - expect_mean).abs() < 1e-7);
-        assert!((p.constraint_a - (2.0f32).ln() / 0.3125).abs() < 1e-5, "{}", p.constraint_a);
+        assert!((p.constraint_a - (2.0 as Real).ln() / 0.3125).abs() < 1e-5, "{}", p.constraint_a);
         assert_eq!(p.normal_radius, 0.75);
         assert!((p.tangent_radius - 2.1 * expect_mean).abs() < 1e-7);
         assert_eq!(p.bnd_xp, 7.0);
@@ -976,7 +976,7 @@ mod tests {
         let pos = Vec3::new(4.5, 4.5, 4.5);
         assert_eq!(compute_constraint_level(&s, &coarse, pos), -1.0);
         let a = s.params.constraint_a;
-        let d = ((2.0f32).ln() / a).sqrt();
+        let d = (((2.0 as Real).ln()) / a).sqrt();
         let lvl = compute_constraint_level(&s, &coarse, pos + Vec3::new(d, 0.0, 0.0));
         let expect = (d - 0.5) / 0.5;
         assert!((lvl - expect).abs() < 1e-4, "{} vs {}", lvl, expect);
@@ -995,15 +995,15 @@ mod tests {
         let mut surf = BasicParticleSystem::basic_new();
         init_fines(&s, &coarse, &mut surf, &flags);
         let p = s.params;
-        let discretization = (core::f32::consts::PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
+        let discretization = (crate::vectorbase::M_PI * (p.outer_radius + p.inner_radius) / p.mean_fine_distance) as u32;
         let dtheta = 2.0 * p.mean_fine_distance / (p.outer_radius + p.inner_radius);
         let mut expect_count = 0usize;
         for i in 0..=discretization / 2 {
-            let disc2 = (2.0 * core::f32::consts::PI * (i as Real * dtheta).sin() / dtheta).floor() + 1.0;
-            let mut phi = 0.0f32;
-            while phi < 2.0 * core::f32::consts::PI {
+            let disc2 = (2.0 * crate::vectorbase::M_PI * (i as Real * dtheta).sin() / dtheta).floor() + 1.0;
+            let mut phi = 0.0;
+            while phi < 2.0 * crate::vectorbase::M_PI {
                 expect_count += 1;
-                phi += 2.0 * core::f32::consts::PI / disc2;
+                phi += 2.0 * crate::vectorbase::M_PI / disc2;
             }
         }
         assert_eq!(surf.size() as usize, expect_count);
@@ -1045,7 +1045,9 @@ mod tests {
         evolve_wave(&s, &surf, &mut h, &mut dth, &seed);
         assert!((dth.data[0] - 6.12).abs() < 1e-5, "{}", dth.data[0]);
         assert!((h.data[0] - 0.4612).abs() < 1e-5, "{}", h.data[0]);
-        let mut source = PdataReal::from_data(vec![0.025]);
+        s.params.wave_seeding_curvature_threshold_region_center = 0.25;
+        s.params.wave_seeding_curvature_threshold_region_radius = 0.125;
+        let mut source = PdataReal::from_data(vec![0.25]);
         let mut seed2 = PdataReal::from_data(vec![0.0]);
         let mut amp = PdataReal::from_data(vec![0.0]);
         s.params.wave_max_amplitude = 0.25;

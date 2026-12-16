@@ -192,7 +192,7 @@ impl ObjStream {
                 }
             }
         }
-        (vals[0], vals[1], vals[2])
+        (vals[0] as Real, vals[1] as Real, vals[2] as Real)
     }
 }
 
@@ -300,7 +300,7 @@ impl Cursor<'_> {
         i32::from_ne_bytes(b)
     }
     fn f32_partial(&mut self) -> Real {
-        Real::from_ne_bytes(self.i32_partial().to_ne_bytes())
+        f32::from_ne_bytes(self.i32_partial().to_ne_bytes()) as Real
     }
     fn vec3_partial(&mut self) -> Vec3 {
         Vec3::new(self.f32_partial(), self.f32_partial(), self.f32_partial())
@@ -312,7 +312,7 @@ fn push_i32(v: &mut Vec<u8>, x: i32) {
 }
 
 fn push_f32(v: &mut Vec<u8>, x: Real) {
-    v.extend_from_slice(&x.to_ne_bytes());
+    v.extend_from_slice(&(x as f32).to_ne_bytes());
 }
 
 pub fn write_bobj_file(name: &str, mesh: &mut Mesh, dx: Real, gs: Vec3i) -> Result<(), Error> {
@@ -412,19 +412,20 @@ impl MdataCell for Real {
     const DISK_BYTES_PER_ELEMENT: usize = 4;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
-            out.extend_from_slice(&c.to_ne_bytes());
+            out.extend_from_slice(&(*c as f32).to_ne_bytes());
         }
     }
     fn read_cells(buf: &[u8], n: usize) -> Vec<Self> {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 4;
-            v.push(Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap()));
+            v.push(f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real);
         }
         v
     }
 }
 
+#[cfg(not(feature = "double-precision"))]
 impl MdataCell for f64 {
     const DISK_BYTES_PER_ELEMENT: usize = 4;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
@@ -437,7 +438,7 @@ impl MdataCell for f64 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 4;
-            v.push(Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as f64);
+            v.push(f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real as f64);
         }
         v
     }
@@ -448,7 +449,7 @@ impl MdataCell for Vec3 {
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
-                out.extend_from_slice(&s.to_ne_bytes());
+                out.extend_from_slice(&(s as f32).to_ne_bytes());
             }
         }
     }
@@ -456,9 +457,9 @@ impl MdataCell for Vec3 {
         let mut v = Vec::with_capacity(n);
         for i in 0..n {
             let o = i * 12;
-            let x = Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap());
-            let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
-            let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
+            let x = f32::from_ne_bytes(buf[o..o + 4].try_into().unwrap()) as Real;
+            let y = f32::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap()) as Real;
+            let z = f32::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap()) as Real;
             v.push(Vec3::new(x, y, z));
         }
         v
@@ -617,7 +618,8 @@ mod tests {
         assert_eq!(dst.num_tris(), 4);
         for i in 0..4 {
             assert_eq!(dst.nodes[i].pos, src.nodes[i].pos);
-            assert_eq!(dst.nodes[i].normal, src.nodes[i].normal);
+            let en = src.nodes[i].normal;
+            assert_eq!(dst.nodes[i].normal, Vec3::new(en.x as f32 as Real, en.y as f32 as Real, en.z as f32 as Real));
         }
         for t in 0..4 {
             assert_eq!(dst.tris[t].c, src.tris[t].c);
@@ -628,7 +630,7 @@ mod tests {
     fn bobj_fixture_layout() {
         let mut data = Vec::new();
         push_i32(&mut data, 3);
-        for p in [(0.0f32, 0.0f32, 0.0f32), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)] {
+        for p in [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)] {
             push_f32(&mut data, p.0);
             push_f32(&mut data, p.1);
             push_f32(&mut data, p.2);
@@ -727,7 +729,7 @@ mod tests {
         assert_eq!(as_f64.data, vec![1.5, -0.25]);
         let mut as_real = MeshDataImpl::<Real>::new();
         read_mdata_uni(&path, &mut as_real).unwrap();
-        assert_eq!(as_real.data, vec![1.5f32, -0.25f32]);
+        assert_eq!(as_real.data, vec![1.5, -0.25]);
     }
 
     #[test]

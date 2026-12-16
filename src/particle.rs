@@ -141,11 +141,11 @@ impl ParticleDataImpl<Real> {
     pub fn clamp(&mut self, vmin: Real, vmax: Real) { for v in self.data.iter_mut() { *v = scalar_clamp(*v, vmin, vmax); } }
     pub fn clamp_min(&mut self, vmin: Real) { for v in self.data.iter_mut() { *v = (*v).max(vmin); } }
     pub fn clamp_max(&mut self, vmax: Real) { for v in self.data.iter_mut() { *v = (*v).min(vmax); } }
-    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-f32::MAX, f32::max) }
-    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(f32::MAX, f32::min) }
+    pub fn get_max(&self) -> Real { self.data.iter().copied().fold(-Real::MAX, Real::max) }
+    pub fn get_min(&self) -> Real { self.data.iter().copied().fold(Real::MAX, Real::min) }
     pub fn get_max_abs(&self) -> Real { self.get_min().abs().max(self.get_max().abs()) }
     pub fn sum_flagged(&self, t: Option<&ParticleDataImpl<i32>>, itype: i32) -> Real {
-        let mut s = 0.0f32;
+        let mut s = 0.0;
         for (i, v) in self.data.iter().enumerate() {
             if let Some(tt) = t { if tt.data[i] & itype == 0 { continue; } }
             s += v;
@@ -173,8 +173,8 @@ impl ParticleDataImpl<Vec3> {
     pub fn clamp(&mut self, vmin: Real, vmax: Real) { for v in self.data.iter_mut() { *v = clamp_vec3(*v, Vec3::splat(vmin), Vec3::splat(vmax)); } }
     pub fn clamp_min(&mut self, vmin: Real) { for v in self.data.iter_mut() { *v = crate::vectorbase::vmax(*v, Vec3::splat(vmin)); } }
     pub fn clamp_max(&mut self, vmax: Real) { for v in self.data.iter_mut() { *v = crate::vectorbase::vmin(*v, Vec3::splat(vmax)); } }
-    pub fn get_max(&self) -> Real { self.data.iter().map(|v| crate::vectorbase::norm_square(*v)).fold(f32::MIN, f32::max).sqrt() }
-    pub fn get_min(&self) -> Real { self.data.iter().map(|v| crate::vectorbase::norm_square(*v)).fold(-f32::MAX, f32::min).sqrt() }
+    pub fn get_max(&self) -> Real { self.data.iter().map(|v| crate::vectorbase::norm_square(*v)).fold(Real::MIN, Real::max).sqrt() }
+    pub fn get_min(&self) -> Real { self.data.iter().map(|v| crate::vectorbase::norm_square(*v)).fold(-Real::MAX, Real::min).sqrt() }
     pub fn get_max_abs(&self) -> Real { self.get_max() }
     pub fn sum_flagged(&self, t: Option<&ParticleDataImpl<i32>>, itype: i32) -> Vec3 {
         let mut s = Vec3::ZERO;
@@ -481,7 +481,7 @@ impl<S: PartLike> ParticleSystem<S> {
 }
 
 pub fn bisect_backtrace_pos(flags: &FlagGrid, oldp: Vec3, newp: Vec3) -> Vec3 {
-    let mut s = 0.0f32;
+    let mut s = 0.0;
     for i in 1..5 {
         let ds = 1.0 / (1i32 << i) as Real;
         if !flags.is_obstacle_at(oldp * (1.0 - (s + ds)) + newp * (s + ds)) { s += ds; }

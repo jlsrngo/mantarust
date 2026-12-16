@@ -222,7 +222,7 @@ pub fn create_mesh(phi: &RealGrid, mesh: &mut Mesh) -> Result<(), Error> {
     }
     mesh.clear();
     let invalid_time = invalid_time_value();
-    let iso_value = 1e-4f32;
+    let iso_value = 1e-4;
     let size = phi.get_size();
     let mut edge_vx = Grid::<i32>::new(size, true);
     let mut edge_vy = Grid::<i32>::new(size, true);

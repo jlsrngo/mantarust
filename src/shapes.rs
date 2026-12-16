@@ -208,7 +208,7 @@ pub fn cylinder_sdf(phi: &mut RealGrid, center: Vec3, radius: Real, zaxis: Vec3,
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         let p = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5) - center;
         let z = dot(p, zaxis).abs();
-        let r = (norm_square(p) - z * z).max(0.0).sqrt();
+        let r = (norm_square(p) - z * z).max(0.0 as Real).sqrt();
         let v = if z < maxz {
             if r < radius { (r - radius).max(z - maxz) } else { r - radius }
         } else if r < radius {
@@ -292,7 +292,7 @@ impl SphereShape {
         #[derive(Clone, Copy)]
         struct Stri { t: [Vec3; 3], idx: [i32; 3] }
         let oldtri = mesh.num_tris();
-        let d = (0.5f32).sqrt();
+        let d = (0.5 as Real).sqrt();
         let p = [Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0), Vec3::new(-d, 0.0, -d),
                  Vec3::new(d, 0.0, -d), Vec3::new(d, 0.0, d), Vec3::new(-d, 0.0, d)];
         let mut tris: Vec<Stri> = vec![
@@ -376,7 +376,7 @@ impl SlopeShape {
 }
 
 pub fn collide_mesh(shape: &dyn Shape, mesh: &mut Mesh, grid_size: Vec3i, is_3d: bool) {
-    let margin = 0.2f32;
+    let margin = 0.2;
     let mut phi = RealGrid::new(grid_size, is_3d);
     let mut grad = crate::grid::VecGrid::new(grid_size, is_3d);
     shape.generate_levelset(&mut phi);
