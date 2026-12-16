@@ -1,6 +1,8 @@
 use mantarust::grid::cell_type::TYPE_FLUID;
 use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
 use mantarust::particle::{BasicParticleData, ParticleSystem};
+use mantarust::conjugategrad::MgPrecondition;
+use mantarust::noisefield::WaveletNoiseField;
 use mantarust::vectorbase::{Vec3, Vec3i};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -178,12 +180,126 @@ fn centroid(grid: &RealGridPy) -> (f64, f64, f64, f64) {
     }
 }
 
+#[pyclass(unsendable, name = "Smoke")]
+struct SmokePy {
+    flags: FlagGrid,
+    vel: VecGrid,
+    density: RealGrid,
+    temp: RealGrid,
+    pressure: RealGrid,
+    noise: WaveletNoiseField,
+    mg: Option<Box<dyn MgPrecondition>>,
+    time: f32,
+    dims: Vec3i,
+}
+
+#[pymethods]
+impl SmokePy {
+    #[new]
+    fn new(dims: (i32, i32, i32)) -> Self {
+        let size = to_vec3i(dims);
+        let mut flags = FlagGrid::flag_new(size, true);
+        flags.set_const(TYPE_FLUID);
+        for k in 0..size.z {
+            for j in 0..size.y {
+                for i in 0..size.x {
+                    if i == 0 || j == 0 || k == 0 || i == size.x - 1 || j == size.y - 1 || k == size.z - 1 {
+                        flags.set(i, j, k, mantarust::grid::cell_type::TYPE_OBSTACLE);
+                    }
+                }
+            }
+        }
+        SmokePy {
+            flags,
+            vel: VecGrid::mac_new(size, true),
+            density: RealGrid::new(size, true),
+            temp: RealGrid::new(size, true),
+            pressure: RealGrid::new(size, true),
+            noise: WaveletNoiseField::new(size, true, 42, false),
+            mg: None,
+            time: 0.0,
+            dims: size,
+        }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32) {
+        (self.dims.x, self.dims.y, self.dims.z)
+    }
+
+    fn emit(&mut self, center: (f32, f32, f32), radius: f32, density: f32, temp: f32) {
+        let c = Vec3::new(center.0, center.1, center.2);
+        let lo = Vec3::new((c.x - radius).floor(), (c.y - radius).floor(), (c.z - radius).floor());
+        let hi = Vec3::new((c.x + radius).ceil(), (c.y + radius).ceil(), (c.z + radius).ceil());
+        let i0 = (lo.x as i32).max(0);
+        let j0 = (lo.y as i32).max(0);
+        let k0 = (lo.z as i32).max(0);
+        let i1 = (hi.x as i32).min(self.dims.x - 1);
+        let j1 = (hi.y as i32).min(self.dims.y - 1);
+        let k1 = (hi.z as i32).min(self.dims.z - 1);
+        for k in k0..=k1 {
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let p = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                    let d = mantarust::vectorbase::norm(p - c);
+                    let fall = (1.0 - (d / radius) * (d / radius)).max(0.0);
+                    if fall <= 0.0 {
+                        continue;
+                    }
+                    let dc = self.density.get_mut(i, j, k);
+                    *dc = (*dc + density * fall).min(1.5);
+                    let tc = self.temp.get_mut(i, j, k);
+                    *tc = (*tc + temp * fall).min(1.5);
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, dt: f32) -> PyResult<()> {
+        self.time += dt;
+        let dx = 1.0 / self.dims.max() as f32;
+        mantarust::extforces::add_buoyancy(&self.flags, &self.temp, &mut self.vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
+        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 3.0 * dt, Some(&self.temp), self.time, dx);
+        let old_vel = self.vel.clone();
+        conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
+        for v in self.vel.data_mut().iter_mut() {
+            v.x = v.x.clamp(-8.0, 8.0);
+            v.y = v.y.clamp(-8.0, 8.0);
+            v.z = v.z.clamp(-8.0, 8.0);
+        }
+        let opts = mantarust::pressure::PressureOpts::default();
+        conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, None, None, None, None, None, None, &mut self.mg))?;
+        conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.density, 1, 1.0, 1, 2, 1, dt))?;
+        conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.temp, 1, 1.0, 1, 2, 1, dt))?;
+        for v in self.density.data_mut().iter_mut() {
+            *v *= 0.995;
+        }
+        for v in self.temp.data_mut().iter_mut() {
+            *v *= 0.99;
+        }
+        Ok(())
+    }
+
+    fn density(&self) -> RealGridPy {
+        RealGridPy { inner: self.density.clone() }
+    }
+
+    fn flags(&self) -> FlagGridPy {
+        FlagGridPy { inner: self.flags.clone() }
+    }
+
+    fn vel(&self) -> VecGridPy {
+        VecGridPy { inner: self.vel.clone() }
+    }
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
     m.add_class::<FlagGridPy>()?;
     m.add_class::<VecGridPy>()?;
     m.add_class::<ParticleSystemPy>()?;
+    m.add_class::<SmokePy>()?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;
     m.add_function(wrap_pyfunction!(write_numpy, m)?)?;

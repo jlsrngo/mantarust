@@ -1,11 +1,16 @@
-use mantarust::advection::advect_semi_lagrange;
+use mantarust::advection::{advect_semi_lagrange, advect_semi_lagrange_mac};
+use mantarust::conjugategrad::MgPrecondition;
+use mantarust::extforces::add_buoyancy;
 use mantarust::fileio::get_uni_file_size;
-use mantarust::grid::cell_type::TYPE_FLUID;
+use mantarust::grid::cell_type::{TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
 use mantarust::iogrids::{write_grid_numpy, write_grid_uni};
 use mantarust::ioparticles::write_particles_uni;
+use mantarust::noisefield::WaveletNoiseField;
 use mantarust::particle::{BasicParticleData, ParticleSystem};
-use mantarust::vectorbase::{norm, Real, Vec3, Vec3i};
+use mantarust::pressure::{solve_pressure, PressureOpts};
+use mantarust::vectorbase::{Vec3, Vec3i};
+use mantarust::waveletturbulence::apply_simple_noise_vec3;
 
 fn centroid(grid: &RealGrid) -> (f64, f64, f64, f64) {
     let size = grid.get_size();
@@ -31,44 +36,90 @@ fn centroid(grid: &RealGrid) -> (f64, f64, f64, f64) {
     }
 }
 
-fn main() {
-    let size = Vec3i::new(24, 16, 12);
-    let dt = 0.25f32;
-    let steps = 8;
-
-    let mut flags = FlagGrid::flag_new(size, true);
-    flags.set_const(TYPE_FLUID);
-
-    let mut vel = VecGrid::mac_new(size, true);
-    vel.set_const(Vec3::new(2.0, 0.5, 0.0));
-
-    let mut density = RealGrid::new(size, true);
-    let center = Vec3::new(8.0, 8.0, 6.0);
-    let radius = 3.0f32;
-    for k in 0..size.z {
-        for j in 0..size.y {
-            for i in 0..size.x {
-                let p = Vec3::new(i as f32, j as f32, k as f32);
-                let d = norm(p - center);
-                let v = (1.0 - (d / radius) * (d / radius)).max(0.0);
-                density.set(i, j, k, v);
+fn emit(density: &mut RealGrid, temp: &mut RealGrid, center: Vec3, radius: f32, amount_density: f32, amount_temp: f32) {
+    let size = density.get_size();
+    let i0 = ((center.x - radius).floor() as i32).max(0);
+    let j0 = ((center.y - radius).floor() as i32).max(0);
+    let k0 = ((center.z - radius).floor() as i32).max(0);
+    let i1 = ((center.x + radius).ceil() as i32).min(size.x - 1);
+    let j1 = ((center.y + radius).ceil() as i32).min(size.y - 1);
+    let k1 = ((center.z + radius).ceil() as i32).min(size.z - 1);
+    for k in k0..=k1 {
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let p = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                let d = mantarust::vectorbase::norm(p - center);
+                let fall = (1.0 - (d / radius) * (d / radius)).max(0.0);
+                if fall <= 0.0 {
+                    continue;
+                }
+                let dc = density.get_mut(i, j, k);
+                *dc = (*dc + amount_density * fall).min(1.5);
+                let tc = temp.get_mut(i, j, k);
+                *tc = (*tc + amount_temp * fall).min(1.5);
             }
         }
     }
+}
+
+fn main() {
+    let size = Vec3i::new(32, 44, 22);
+    let dt = 0.2f32;
+    let frames = 32;
+    let dx = 1.0 / size.max() as f32;
+    let emitter = Vec3::new(16.0, 5.0, 11.0);
+
+    let mut flags = FlagGrid::flag_new(size, true);
+    flags.set_const(TYPE_FLUID);
+    for k in 0..size.z {
+        for j in 0..size.y {
+            for i in 0..size.x {
+                if i == 0 || j == 0 || k == 0 || i == size.x - 1 || j == size.y - 1 || k == size.z - 1 {
+                    flags.set(i, j, k, TYPE_OBSTACLE);
+                }
+            }
+        }
+    }
+    let mut vel = VecGrid::mac_new(size, true);
+    let mut density = RealGrid::new(size, true);
+    let mut temp = RealGrid::new(size, true);
+    let mut pressure = RealGrid::new(size, true);
+    let noise = WaveletNoiseField::new(size, true, 42, false);
+    let opts = PressureOpts::default();
+    let mut mg: Option<Box<dyn MgPrecondition>> = None;
 
     let mut parts = ParticleSystem::<BasicParticleData>::basic_new();
-    parts.add_particle(Vec3::new(8.0, 8.0, 6.0));
-    parts.add_particle(Vec3::new(11.0, 8.0, 6.0));
-    parts.add_particle(Vec3::new(8.0, 11.0, 6.0));
+    parts.add_particle(emitter);
+    parts.add_particle(Vec3::new(19.0, 5.0, 11.0));
+    parts.add_particle(Vec3::new(16.0, 8.0, 11.0));
 
-    let (m0, cx0, cy0, cz0) = centroid(&density);
-    println!("start: mass={:.3} center=({:.2}, {:.2}, {:.2})", m0, cx0, cy0, cz0);
-
-    for step in 0..steps {
+    let mut time = 0.0f32;
+    for frame in 0..frames {
+        time += dt;
+        emit(&mut density, &mut temp, emitter, 3.5, 0.30, 0.45);
+        add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
+        apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
+        let old_vel = vel.clone();
+        advect_semi_lagrange_mac(&flags, &old_vel, &mut vel, 1, 1.0, 1, 2, 1, dt).unwrap();
+        for v in vel.data_mut().iter_mut() {
+            v.x = v.x.clamp(-8.0, 8.0);
+            v.y = v.y.clamp(-8.0, 8.0);
+            v.z = v.z.clamp(-8.0, 8.0);
+        }
+        solve_pressure(&mut vel, &mut pressure, &flags, &opts, None, None, None, None, None, None, &mut mg).unwrap();
         advect_semi_lagrange(&flags, &vel, &mut density, 1, 1.0, 1, 2, 1, dt).unwrap();
+        advect_semi_lagrange(&flags, &vel, &mut temp, 1, 1.0, 1, 2, 1, dt).unwrap();
         parts.advect_in_grid(&flags, &vel, 0, false, true, false, None, 0, dt).unwrap();
-        let (m, cx, cy, cz) = centroid(&density);
-        println!("step {}: mass={:.3} center=({:.2}, {:.2}, {:.2})", step + 1, m, cx, cy, cz);
+        for v in density.data_mut().iter_mut() {
+            *v *= 0.995;
+        }
+        for v in temp.data_mut().iter_mut() {
+            *v *= 0.99;
+        }
+        if frame % 8 == 7 || frame == frames - 1 {
+            let (m, cx, cy, cz) = centroid(&density);
+            println!("frame {}: mass={:.3} center=({:.2}, {:.2}, {:.2})", frame + 1, m, cx, cy, cz);
+        }
     }
 
     let out = std::env::temp_dir().join("mantarust_example");
