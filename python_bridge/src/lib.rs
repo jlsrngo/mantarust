@@ -96,6 +96,11 @@ impl VecGridPy {
     fn set_const(&mut self, v: (f32, f32, f32)) {
         self.inner.set_const(Vec3::new(v.0, v.1, v.2));
     }
+
+    fn get_centered(&self, i: i32, j: i32, k: i32) -> (f32, f32, f32) {
+        let v = self.inner.get_centered(i, j, k);
+        (v.x, v.y, v.z)
+    }
 }
 
 #[pyclass(unsendable, name = "ParticleSystem")]
@@ -437,6 +442,7 @@ impl WaterPy {
         mantarust::extforces::add_gravity_no_scale(&self.flags, &mut self.vel, Vec3::new(0.0, -9.0, 0.0), None, dt);
         let old_vel = self.vel.clone();
         conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
+        conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.phi, 2, 1.0, 1, 2, 1, dt))?;
         mantarust::flip::get_curvature(&mut self.curv, &self.phi, 1.0);
         let mut opts = mantarust::pressure::PressureOpts::default();
         opts.surf_tens = 0.2;
@@ -451,9 +457,9 @@ impl WaterPy {
         }
         let mut vel_old2 = vel_old;
         mantarust::flip::map_parts_to_mac(&self.flags, &mut self.vel, &mut vel_old2, &self.parts, &self.part_vel, None, None, 0);
-        conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.phi, 2, 1.0, 1, 2, 1, dt))?;
         self.step_count += 1;
         if self.step_count % 4 == 0 {
+            self.sync_flags();
             self.phi.reinit_marching(&self.flags, 4.0, None, false, true, TYPE_OBSTACLE);
         }
         Ok(())
@@ -461,6 +467,10 @@ impl WaterPy {
 
     fn phi(&self) -> RealGridPy {
         RealGridPy { inner: self.phi.clone() }
+    }
+
+    fn vel(&self) -> VecGridPy {
+        VecGridPy { inner: self.vel.clone() }
     }
 
     fn fluid_cells(&self) -> usize {
