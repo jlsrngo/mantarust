@@ -120,6 +120,31 @@ def main():
     g4v.set(1, 1, 1, 1, (1.0, 2.0, 3.0, 4.0))
     assert g4v.get(1, 1, 1, 1) == (1.0, 2.0, 3.0, 4.0)
     print("Grid4d ok")
+    pd = mp.PDataReal(3)
+    assert len(pd) == 3 and pd.get(0) == 0.0
+    pd.set(1, 2.5)
+    assert pd.to_list()[1] == 2.5
+    pdv = mp.PDataVec3.from_list([(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)])
+    assert pdv.get(1) == (4.0, 5.0, 6.0)
+    ps2 = mp.ParticleSystem()
+    ps2.add_particle((2.5, 2.5, 2.5))
+    ps2.register_pdata_real([9.0])
+    assert ps2.num_pdata() == 1
+    flags5 = mp.FlagGrid((5, 5, 5), True)
+    flags5.set_const_fluid()
+    vel5 = mp.VecGrid((5, 5, 5), True)
+    vel5.set_const((1.0, 0.0, 0.0))
+    pv = mp.PDataVec3(1)
+    mp.map_mac_to_parts(flags5, vel5, ps2, pv)
+    assert abs(pv.get(0)[0] - 1.0) < 1e-4, pv.get(0)
+    vel_old5 = vel5.clone_grid()
+    vel5.set_const((2.0, 0.0, 0.0))
+    mp.flip_velocity_update(flags5, vel5, vel_old5, ps2, pv, 0.9)
+    assert pv.get(0)[0] > 1.0, pv.get(0)
+    vel_back = mp.VecGrid((5, 5, 5), True)
+    mp.map_parts_to_mac(flags5, vel_back, vel_old5, ps2, pv)
+    assert abs(vel_back.get_centered(2, 2, 2)[0]) > 0.01, vel_back.get_centered(2, 2, 2)
+    print("PData+FLIP ok")
     print("BINDING TEST PASS")
 
 

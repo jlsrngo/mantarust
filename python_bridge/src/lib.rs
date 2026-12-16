@@ -185,6 +185,10 @@ impl VecGridPy {
         let v = self.inner.get_centered(i, j, k);
         (v.x, v.y, v.z)
     }
+
+    fn clone_grid(&self) -> VecGridPy {
+        VecGridPy { inner: self.inner.clone() }
+    }
 }
 
 #[pyclass(unsendable, name = "ParticleSystem")]
@@ -209,6 +213,22 @@ impl ParticleSystemPy {
 
     fn advect_in_grid(&mut self, flags: &FlagGridPy, vel: &VecGridPy, dt: f32) -> PyResult<()> {
         conv(self.inner.advect_in_grid(&flags.inner, &vel.inner, 0, false, true, false, None, 0, dt))
+    }
+
+    fn register_pdata_real(&mut self, values: Vec<f32>) {
+        self.inner.register_pdata_real(values);
+    }
+
+    fn register_pdata_vec3(&mut self, values: Vec<(f32, f32, f32)>) {
+        self.inner.register_pdata_vec3(values.into_iter().map(|v| Vec3::new(v.0, v.1, v.2)).collect());
+    }
+
+    fn register_pdata_int(&mut self, values: Vec<i32>) {
+        self.inner.register_pdata_int(values);
+    }
+
+    fn num_pdata(&self) -> usize {
+        self.inner.num_pdata()
     }
 }
 
@@ -1071,6 +1091,139 @@ fn read_grid4d_slice(path: String, t: i32, slice: &mut RealGridPy) -> PyResult<(
     conv(mantarust::iogrids::read_grid4d_uni_slice(&path, t, &mut slice.inner))
 }
 
+#[pyclass(name = "PDataReal")]
+struct PDataRealPy {
+    inner: ParticleDataImpl<Real>,
+}
+
+#[pymethods]
+impl PDataRealPy {
+    #[new]
+    fn new(n: usize) -> Self {
+        PDataRealPy { inner: ParticleDataImpl::from_data(vec![0.0; n]) }
+    }
+
+    #[staticmethod]
+    fn from_list(values: Vec<f32>) -> Self {
+        PDataRealPy { inner: ParticleDataImpl::from_data(values) }
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data.len()
+    }
+
+    fn get(&self, i: usize) -> PyResult<f32> {
+        self.inner.data.get(i).copied().ok_or_else(|| PyErr::new::<PyValueError, _>("index out of bounds"))
+    }
+
+    fn set(&mut self, i: usize, v: f32) -> PyResult<()> {
+        if i >= self.inner.data.len() {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, v);
+        Ok(())
+    }
+
+    fn to_list(&self) -> Vec<f32> {
+        self.inner.data.clone()
+    }
+}
+
+#[pyclass(name = "PDataInt")]
+struct PDataIntPy {
+    inner: ParticleDataImpl<i32>,
+}
+
+#[pymethods]
+impl PDataIntPy {
+    #[new]
+    fn new(n: usize) -> Self {
+        PDataIntPy { inner: ParticleDataImpl::from_data(vec![0; n]) }
+    }
+
+    #[staticmethod]
+    fn from_list(values: Vec<i32>) -> Self {
+        PDataIntPy { inner: ParticleDataImpl::from_data(values) }
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data.len()
+    }
+
+    fn get(&self, i: usize) -> PyResult<i32> {
+        self.inner.data.get(i).copied().ok_or_else(|| PyErr::new::<PyValueError, _>("index out of bounds"))
+    }
+
+    fn set(&mut self, i: usize, v: i32) -> PyResult<()> {
+        if i >= self.inner.data.len() {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, v);
+        Ok(())
+    }
+
+    fn to_list(&self) -> Vec<i32> {
+        self.inner.data.clone()
+    }
+}
+
+#[pyclass(name = "PDataVec3")]
+struct PDataVec3Py {
+    inner: ParticleDataImpl<Vec3>,
+}
+
+#[pymethods]
+impl PDataVec3Py {
+    #[new]
+    fn new(n: usize) -> Self {
+        PDataVec3Py { inner: ParticleDataImpl::from_data(vec![Vec3::ZERO; n]) }
+    }
+
+    #[staticmethod]
+    fn from_list(values: Vec<(f32, f32, f32)>) -> Self {
+        PDataVec3Py { inner: ParticleDataImpl::from_data(values.into_iter().map(|v| Vec3::new(v.0, v.1, v.2)).collect()) }
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data.len()
+    }
+
+    fn get(&self, i: usize) -> PyResult<(f32, f32, f32)> {
+        self.inner
+            .data
+            .get(i)
+            .map(|v| (v.x, v.y, v.z))
+            .ok_or_else(|| PyErr::new::<PyValueError, _>("index out of bounds"))
+    }
+
+    fn set(&mut self, i: usize, v: (f32, f32, f32)) -> PyResult<()> {
+        if i >= self.inner.data.len() {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, Vec3::new(v.0, v.1, v.2));
+        Ok(())
+    }
+
+    fn to_list(&self) -> Vec<(f32, f32, f32)> {
+        self.inner.data.iter().map(|v| (v.x, v.y, v.z)).collect()
+    }
+}
+
+#[pyfunction(name = "map_mac_to_parts")]
+fn map_mac_fn(flags: &FlagGridPy, vel: &VecGridPy, parts: &ParticleSystemPy, part_vel: &mut PDataVec3Py) {
+    mantarust::flip::map_mac_to_parts(&flags.inner, &vel.inner, &parts.inner, &mut part_vel.inner, None, 0);
+}
+
+#[pyfunction(name = "flip_velocity_update")]
+fn flip_update_fn(flags: &FlagGridPy, vel: &VecGridPy, vel_old: &VecGridPy, parts: &ParticleSystemPy, part_vel: &mut PDataVec3Py, flip_ratio: f32) {
+    mantarust::flip::flip_velocity_update(&flags.inner, &vel.inner, &vel_old.inner, &parts.inner, &mut part_vel.inner, flip_ratio, None, 0);
+}
+
+#[pyfunction(name = "map_parts_to_mac")]
+fn map_parts_fn(flags: &FlagGridPy, vel: &mut VecGridPy, vel_old: &mut VecGridPy, parts: &ParticleSystemPy, part_vel: &PDataVec3Py) {
+    mantarust::flip::map_parts_to_mac(&flags.inner, &mut vel.inner, &mut vel_old.inner, &parts.inner, &part_vel.inner, None, None, 0);
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1078,6 +1231,12 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FlagGridPy>()?;
     m.add_class::<VecGridPy>()?;
     m.add_class::<ParticleSystemPy>()?;
+    m.add_class::<PDataRealPy>()?;
+    m.add_class::<PDataIntPy>()?;
+    m.add_class::<PDataVec3Py>()?;
+    m.add_function(wrap_pyfunction!(map_mac_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(flip_update_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(map_parts_fn, m)?)?;
     m.add_class::<SmokePy>()?;
     m.add_class::<WaterPy>()?;
     m.add_class::<Grid4RealPy>()?;
