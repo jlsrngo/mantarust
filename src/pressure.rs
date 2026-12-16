@@ -96,6 +96,35 @@ pub fn make_rhs(flags: &FlagGrid, rhs: &mut RealGrid, vel: &VecGrid, per_cell_co
 }
 
 pub fn kn_correct_velocity(flags: &FlagGrid, vel: &mut VecGrid, pressure: &RealGrid) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
+        vel.data_mut().par_iter_mut().enumerate().for_each(|(flat, cell)| {
+            let idx = flat as i32;
+            let i = idx % sx;
+            let rem = idx / sx;
+            let j = rem % sy;
+            let k = rem / sy;
+            if i < 1 || i >= sx - 1 || j < 1 || j >= sy - 1 || (is3 && (k < 1 || k >= sz - 1)) || (!is3 && k != 0) { return; }
+            let p = *pressure.get(i, j, k);
+            if flags.is_fluid_idx(idx as i64) {
+                if flags.is_fluid(i - 1, j, k) { cell.x -= p - pressure.get(i - 1, j, k); }
+                if flags.is_fluid(i, j - 1, k) { cell.y -= p - pressure.get(i, j - 1, k); }
+                if is3 && flags.is_fluid(i, j, k - 1) { cell.z -= p - pressure.get(i, j, k - 1); }
+                if flags.is_empty_cell(i - 1, j, k) { cell.x -= p; }
+                if flags.is_empty_cell(i, j - 1, k) { cell.y -= p; }
+                if is3 && flags.is_empty_cell(i, j, k - 1) { cell.z -= p; }
+            } else if flags.is_empty_idx(idx as i64) && !flags.is_outflow_idx(idx as i64) {
+                if flags.is_fluid(i - 1, j, k) { cell.x += pressure.get(i - 1, j, k); } else { cell.x = 0.0; }
+                if flags.is_fluid(i, j - 1, k) { cell.y += pressure.get(i, j - 1, k); } else { cell.y = 0.0; }
+                if is3 {
+                    if flags.is_fluid(i, j, k - 1) { cell.z += pressure.get(i, j, k - 1); } else { cell.z = 0.0; }
+                }
+            }
+        });
+        return;
+    }
     let (sx, sy, sz, is3) = (vel.get_size_x(), vel.get_size_y(), vel.get_size_z(), vel.is_3d());
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
         let idx = flags.base().index(i, j, k);

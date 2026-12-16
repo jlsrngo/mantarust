@@ -231,7 +231,7 @@ pub struct ParticleSystem<S: PartLike> {
     pdata: Vec<Box<dyn ParticleDataBase>>,
     pub name: String,
 }
-impl<S: PartLike> ParticleSystem<S> {
+impl<S: PartLike + Send> ParticleSystem<S> {
     pub fn new() -> Self {
         Self { data: Vec::new(), deletes: 0, delete_chunk: 0, buffered_pos: Vec::new(), buffered_flag: Vec::new(), allow_compress: true, pdata: Vec::new(), name: String::new() }
     }
@@ -380,6 +380,26 @@ impl<S: PartLike> ParticleSystem<S> {
         } else { Vec::new() };
         integrate_point_set(&mut self.data, |x: &mut [S]| {
             let mut u = vec![Vec3::ZERO; x.len()];
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                x.par_iter_mut().zip(u.par_iter_mut()).enumerate().for_each(|(idx, (p, uu))| {
+                    let excluded = ptype.map(|t| t.data[idx] & exclude != 0).unwrap_or(false);
+                    if p.flag_part() & PDELETE != 0 || excluded || (skip_new && p.flag_part() & PNEW != 0) {
+                        return;
+                    }
+                    let pos = p.pos();
+                    if (delete_in_obstacle || stop_in_obstacle) && (!flags.is_in_bounds_vec3(pos, 1) || flags.is_obstacle_at(pos)) {
+                        if delete_in_obstacle {
+                            let fl = p.flag_part();
+                            p.set_flag_part(fl | PDELETE);
+                        }
+                        return;
+                    }
+                    *uu = vel.mac_get_interpolated(pos) * dt;
+                });
+            }
+            #[cfg(not(feature = "parallel"))]
             for idx in 0..x.len() {
                 let excluded = ptype.map(|t| t.data[idx] & exclude != 0).unwrap_or(false);
                 if x[idx].flag_part() & PDELETE != 0 || excluded || (skip_new && x[idx].flag_part() & PNEW != 0) {
@@ -388,8 +408,8 @@ impl<S: PartLike> ParticleSystem<S> {
                 let pos = x[idx].pos();
                 if (delete_in_obstacle || stop_in_obstacle) && (!flags.is_in_bounds_vec3(pos, 1) || flags.is_obstacle_at(pos)) {
                     if delete_in_obstacle {
-                        let f = x[idx].flag_part();
-                        x[idx].set_flag_part(f | PDELETE);
+                        let fl = x[idx].flag_part();
+                        x[idx].set_flag_part(fl | PDELETE);
                     }
                     continue;
                 }
@@ -414,6 +434,28 @@ impl<S: PartLike> ParticleSystem<S> {
     fn clamp_positions(&mut self, flags: &FlagGrid, pos_old: Option<&[Vec3]>, stop_in_obstacle: bool, ptype: Option<&ParticleDataImpl<i32>>, exclude: i32) {
         let fsize = flags.get_size();
         let max_pos = Vec3::new(fsize.x as Real - 1.0, fsize.y as Real - 1.0, fsize.z as Real - 1.0);
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            self.data.par_iter_mut().enumerate().for_each(|(idx, p)| {
+                if p.flag_part() & PDELETE != 0 { return; }
+                if ptype.map(|t| t.data[idx] & exclude != 0).unwrap_or(false) {
+                    if let Some(old) = pos_old { let op = old[idx]; p.set_pos(op); }
+                    return;
+                }
+                let mut pos = p.pos();
+                if !flags.is_in_bounds_vec3(pos, 0) {
+                    pos = clamp_vec3(pos, Vec3::ZERO, max_pos);
+                }
+                if stop_in_obstacle && flags.is_obstacle_at(pos) {
+                    if let Some(old) = pos_old {
+                        pos = bisect_backtrace_pos(flags, old[idx], pos);
+                    }
+                }
+                p.set_pos(pos);
+            });
+        }
+        #[cfg(not(feature = "parallel"))]
         for idx in 0..self.data.len() {
             if self.data[idx].flag_part() & PDELETE != 0 { continue; }
             if ptype.map(|t| t.data[idx] & exclude != 0).unwrap_or(false) {
@@ -529,7 +571,7 @@ pub struct ConnectedParticleSystem<DATA: PartLike, CON: SegLike> {
     pub base: ParticleSystem<DATA>,
     pub segments: Vec<CON>,
 }
-impl<DATA: PartLike, CON: SegLike> ConnectedParticleSystem<DATA, CON> {
+impl<DATA: PartLike + Send, CON: SegLike> ConnectedParticleSystem<DATA, CON> {
     pub fn new() -> Self { Self { base: ParticleSystem::new(), segments: Vec::new() } }
     pub fn is_seg_active(&self, i: i32) -> bool { self.segments[i as usize].seg_flag() & PDELETE == 0 }
     pub fn seg_size(&self) -> i32 { self.segments.len() as i32 }
@@ -567,7 +609,7 @@ impl<DATA: PartLike, CON: SegLike> ConnectedParticleSystem<DATA, CON> {
         }
     }
 }
-impl<DATA: PartLike, CON: SegLike> Default for ConnectedParticleSystem<DATA, CON> {
+impl<DATA: PartLike + Send, CON: SegLike> Default for ConnectedParticleSystem<DATA, CON> {
     fn default() -> Self { Self::new() }
 }
 

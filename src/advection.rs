@@ -117,6 +117,33 @@ pub fn maccormack_correct<T: MacVal + Send + Sync>(flags: &FlagGrid, dst: &mut G
 }
 
 pub fn maccormack_correct_mac(flags: &FlagGrid, dst: &mut VecGrid, old: &VecGrid, fwd: &VecGrid, bwd: &VecGrid, strength: Real, is_mac: bool) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
+        dst.data_mut().par_iter_mut().enumerate().for_each(|(idx, slot)| {
+            let idx = idx as i32;
+            let i = idx % sx;
+            let rem = idx / sx;
+            let j = rem % sy;
+            let k = rem / sy;
+            let _ = sz;
+            let mut skip = [false; 3];
+            if !flags.is_fluid(i, j, k) { skip = [true; 3]; }
+            if is_mac {
+                if i > 0 && !flags.is_fluid(i - 1, j, k) { skip[0] = true; }
+                if j > 0 && !flags.is_fluid(i, j - 1, k) { skip[1] = true; }
+                if k > 0 && !flags.is_fluid(i, j, k - 1) { skip[1] = skip[1]; skip[2] = true; }
+            }
+            let (o, f, b) = (old.get(i, j, k), fwd.get(i, j, k), bwd.get(i, j, k));
+            let mut dst_c = *f;
+            if !skip[0] { dst_c.x = f.x + strength * 0.5 * (o.x - b.x); }
+            if !skip[1] { dst_c.y = f.y + strength * 0.5 * (o.y - b.y); }
+            if !skip[2] { dst_c.z = f.z + strength * 0.5 * (o.z - b.z); }
+            *slot = dst_c;
+        });
+        return;
+    }
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     for (i, j, k) in kernel::for_ijk(sx, sy, sz, is3) {
         let mut skip = [false; 3];
@@ -257,7 +284,34 @@ pub fn do_clamp_component_mac(c: usize, flags: &FlagGrid, grid_upper: Vec3i, dst
     }
 }
 
-pub fn maccormack_clamp<T: ClampVal + Default>(flags: &FlagGrid, vel: &VecGrid, dst: &mut Grid<T>, orig: &Grid<T>, fwd: &Grid<T>, dt: Real, clamp_mode: i32) {
+pub fn maccormack_clamp<T: ClampVal + Default + Send + Sync>(flags: &FlagGrid, vel: &VecGrid, dst: &mut Grid<T>, orig: &Grid<T>, fwd: &Grid<T>, dt: Real, clamp_mode: i32) {
+    #[cfg(feature = "parallel")]
+    {
+        let grid_upper = flags.get_size() - Vec3i::splat(1);
+        let snapshot = dst.clone();
+        let cell = |i: i32, j: i32, k: i32| -> Result<T, Error> {
+            let center_vel = vel.get_centered(i, j, k);
+            let mut dval = do_clamp_component(grid_upper, flags, snapshot.get(i, j, k).clone(), orig, fwd.get(i, j, k).clone(),
+                Vec3::new(i as Real, j as Real, k as Real), center_vel * dt, clamp_mode);
+            if clamp_mode == 1 {
+                let base = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5);
+                let pf = base - center_vel * dt;
+                let pb = base + center_vel * dt;
+                let pos_fwd = Vec3i::new(pf.x as i32, pf.y as i32, pf.z as i32);
+                let pos_bwd = Vec3i::new(pb.x as i32, pb.y as i32, pb.z as i32);
+                if pos_fwd.x < 0 || pos_fwd.y < 0 || pos_fwd.z < 0
+                    || pos_bwd.x < 0 || pos_bwd.y < 0 || pos_bwd.z < 0
+                    || pos_fwd.x > grid_upper.x || pos_fwd.y > grid_upper.y || ((pos_fwd.z > grid_upper.z) && flags.is_3d())
+                    || pos_bwd.x > grid_upper.x || pos_bwd.y > grid_upper.y || ((pos_bwd.z > grid_upper.z) && flags.is_3d())
+                    || flags.is_obstacle_pos(pos_fwd) || flags.is_obstacle_pos(pos_bwd) {
+                    dval = fwd.get(i, j, k).clone();
+                }
+            }
+            Ok(dval)
+        };
+        let _ = fill_interior(dst, &cell);
+        return;
+    }
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     let grid_upper = flags.get_size() - Vec3i::splat(1);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
@@ -283,6 +337,24 @@ pub fn maccormack_clamp<T: ClampVal + Default>(flags: &FlagGrid, vel: &VecGrid, 
 }
 
 pub fn maccormack_clamp_mac(flags: &FlagGrid, vel: &VecGrid, dst: &mut VecGrid, orig: &VecGrid, fwd: &VecGrid, dt: Real, clamp_mode: i32) {
+    #[cfg(feature = "parallel")]
+    {
+        let grid_upper = flags.get_size() - Vec3i::splat(1);
+        let snapshot = dst.clone();
+        let cell = |i: i32, j: i32, k: i32| -> Result<Vec3, Error> {
+            let pos = Vec3::new(i as Real, j as Real, k as Real);
+            let mut dval = *snapshot.get(i, j, k);
+            let dfwd = *fwd.get(i, j, k);
+            dval.x = do_clamp_component_mac(0, flags, grid_upper, dval.x, orig, dfwd.x, pos, vel.get_at_mac_x(i, j, k) * dt, clamp_mode);
+            dval.y = do_clamp_component_mac(1, flags, grid_upper, dval.y, orig, dfwd.y, pos, vel.get_at_mac_y(i, j, k) * dt, clamp_mode);
+            if flags.is_3d() {
+                dval.z = do_clamp_component_mac(2, flags, grid_upper, dval.z, orig, dfwd.z, pos, vel.get_at_mac_z(i, j, k) * dt, clamp_mode);
+            }
+            Ok(dval)
+        };
+        let _ = fill_interior(dst, &cell);
+        return;
+    }
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
     let grid_upper = flags.get_size() - Vec3i::splat(1);
     for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
