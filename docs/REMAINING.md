@@ -195,3 +195,95 @@ eksplisit + test nilai.
 3. OpenVDB: stub permanen vs feature opsional berbasis crate eksternal.
 4. GUI: tanpa viewer (disarankan, headless) vs viewer Rust terpisah di luar repo.
 5. Binding Python: stub permanen vs PyO3 sebagai crate/feature terpisah.
+
+## Status step 19 — selesai
+
+19A–19E terimplementasi sebagai commit kecil (cargo test penuh hijau di
+setiap commit):
+
+| Topik | Modul Rust | Commit |
+|---|---|---|
+| 19A fondasi (UniHeader dkk, getUniFileSize, safeGzopen) | src/fileio.rs | da71c62 |
+| 19B Raw/Txt/Vol/Uni/Grid4d/Numpy | src/iogrids.rs | e633487, 729384f, 199d849, 9c8166e, d956dae, b998eac |
+| 19C Obj/Bobj/mdata Uni | src/iomeshes.rs | 4f01276 |
+| 19D partikel PB02/pdata PD01 | src/ioparticles.rs | 14e150d |
+| 19E stub OpenVDB | src/fileio_vdb.rs | c6f5da5 |
+
+Perilaku upstream yang dipertahankan apa adanya (termasuk bug-nya):
+
+- Obj: penulisan mentransformasi posisi via (pos - gs*0.5)*dx, pembacaan
+  TANPA transform invers (asimetri upstream); normal "vn" dibaca lalu
+  dibuang karena upstream menyalin Node tanpa menyimpan balik. Bobj
+  append = error ("append not yet implemented"), sama seperti upstream.
+- readMdataUni/readPdataUni dengan ID tak dikenal: upstream diam-diam
+  sukses tanpa membaca; di Rust dikembalikan Err (kriteria step 19:
+  file cacat menghasilkan Err).
+- Grid4d Vec4 memakai elementType 2 di Uni (sama seperti Vec3, upstream).
+- Sel mdata/pdata f64 disimpan sebagai f32 di disk. Cast Rust "as"
+  membulatkan ke terdekat dan menjenuhkan nilai di luar rentang f32 ke
+  +/-inf (dan nilai sangat kecil ke 0) — terverifikasi di test saturasi.
+
+Disposisi 19F–19I:
+
+- 19F GUI: tidak diporting. mantarust tetap library headless; jalur
+  visualisasi yang tersedia: export gambar via src/simpleimage.rs dan
+  save/load fileio (19B–19D). Viewer masa depan = crate terpisah di luar
+  repo ini.
+- 19G nopython: seluruh port Rust memang nopython. Dispatch multi-grid
+  di modul fileio memakai fungsi generik per tipe (trait payload lokal),
+  bukan enum registry ala PbClass.
+- 19H preprocessor: tidak diporting sebagai runtime; kernel ditulis
+  langsung sebagai fungsi Rust di seluruh port (pola existing).
+- 19I pwrapper: stub dipertahankan — FluidSolver::create() mengembalikan
+  Err di src/fluidsolver.rs dan wrapper Python TimingData tetap ditunda
+  di src/timing.rs. Binding Python yang faithful membutuhkan PyO3
+  sebagai crate/proyek terpisah; di luar cakupan core port ini.
+
+### 19J Tabel mapping konstanta defines.py -> Rust
+
+| defines.py | Nilai | Rust |
+|---|---|---|
+| TypeFluid / FlagFluid | 1 | grid::cell_type::TYPE_FLUID |
+| TypeObstacle / FlagObstacle | 2 | TYPE_OBSTACLE |
+| TypeEmpty / FlagEmpty | 4 | TYPE_EMPTY |
+| TypeInflow / FlagInflow | 8 | TYPE_INFLOW |
+| TypeOutflow / FlagOutflow | 16 | TYPE_OUTFLOW |
+| (tidak ada di defines.py) | — | TYPE_OPEN = 32 (hanya di Rust) |
+| TypeStick / FlagStick | 64 | TYPE_STICK |
+| TypeReserved / FlagReserved | 256 | TYPE_RESERVED |
+| IntEuler | 0 | integrator::INT_EULER |
+| IntRK2 | 1 | INT_RK2 |
+| IntRK4 | 2 | INT_RK4 |
+| PtypeSpray | 2 | particle::PSPRAY (1<<1) |
+| PtypeBubble | 4 | PBUBBLE (1<<2) |
+| PtypeFoam | 8 | PFOAM (1<<3) |
+| PtypeTracer | 16 | PTRACER (1<<4) |
+| Compression_None | 0 | fileio_vdb::COMPRESSION_NONE |
+| Compression_Zip | 1 | COMPRESSION_ZIP |
+| Compression_Blosc | 2 | COMPRESSION_BLOSC |
+| Real = float | — | vectorbase::Real = f32 |
+
+Peringatan preconditioner (wajib diperiksa bila binding Python dibuat):
+nilai numeriknya sama, tetapi nama Python tidak 1:1 dengan enum C++ yang
+dipakai plugin (field preconditioner: i32, enum Rust PreconditionType di
+src/conjugategrad.rs memakai nama C++):
+
+| defines.py | Nilai | Enum C++ pada nilai yang sama |
+|---|---|---|
+| PcNone | 0 | PCNone |
+| PcMIC | 1 | PCICP (bukan PCMICP!) |
+| PcMGDynamic | 2 | PCMICP |
+| PcMGStatic | 3 | PCMGP |
+
+Skrip Python yang meneruskan PcMIC (=1) akan memilih PCICP di C++/Rust.
+Jangan mengekspos nama-nama Pc* ke API Python tanpa menerjemahkan nilai
+secara eksplisit dan mengujinya.
+
+### Keputusan terbuka — resolved
+
+1. gzip: DIPILIH crate flate2 (dipakai semua modul fileio).
+2. Multi-grid fileio: DIPILIH fungsi generik per tipe; PbClass tidak ditiru.
+3. OpenVDB: DIPILIH stub permanen (19E), sampai keputusan produk berubah.
+4. GUI: DIPILIH tanpa viewer di core (headless).
+5. Binding Python: DIPILIH stub permanen di core; PyO3 = proyek terpisah
+   bila kelak diputuskan.
