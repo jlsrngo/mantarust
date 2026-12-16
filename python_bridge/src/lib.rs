@@ -1,11 +1,13 @@
 use mantarust::grid::cell_type::{TYPE_EMPTY, TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, IntGrid, RealGrid, VecGrid};
+use mantarust::grid4d::Grid4d;
+use mantarust::vector4d::{Vec4, Vec4i};
 use mantarust::fluidsolver::FluidSolver;
 use mantarust::mesh::{Mesh, Node, Triangle};
 use mantarust::particle::{BasicParticleData, ParticleDataImpl, ParticleSystem};
 use mantarust::conjugategrad::MgPrecondition;
 use mantarust::noisefield::WaveletNoiseField;
-use mantarust::vectorbase::{Vec3, Vec3i};
+use mantarust::vectorbase::{Real, Vec3, Vec3i};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
@@ -828,6 +830,247 @@ fn solve_pressure_fn(vel: &mut VecGridPy, pressure: &mut RealGridPy, flags: &Fla
     conv(mantarust::pressure::solve_pressure(&mut vel.inner, &mut pressure.inner, &flags.inner, &opts, None, None, None, None, None, None, &mut mg))
 }
 
+fn in_bounds4(size: Vec4i, i: i32, j: i32, k: i32, t: i32) -> bool {
+    i >= 0 && j >= 0 && k >= 0 && t >= 0 && i < size.x && j < size.y && k < size.z && t < size.t
+}
+
+#[pyclass(name = "Grid4Real")]
+struct Grid4RealPy {
+    inner: Grid4d<Real>,
+}
+
+#[pymethods]
+impl Grid4RealPy {
+    #[new]
+    fn new(dims: (i32, i32, i32, i32)) -> Self {
+        Grid4RealPy { inner: Grid4d::new(Vec4i::new(dims.0, dims.1, dims.2, dims.3)) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z, s.t)
+    }
+
+    fn set_const(&mut self, v: f32) {
+        self.inner.set_const(v);
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32, t: i32) -> PyResult<f32> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok(*self.inner.get(i, j, k, t))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, t: i32, v: f32) -> PyResult<()> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, t, v);
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+
+    fn write_uni(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_uni(&path, &self.inner))
+    }
+
+    fn write_raw(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_raw(&path, &self.inner))
+    }
+
+    fn read_uni(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_uni(&path, &mut self.inner))
+    }
+
+    fn read_raw(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_raw(&path, &mut self.inner))
+    }
+}
+
+#[pyclass(name = "Grid4Int")]
+struct Grid4IntPy {
+    inner: Grid4d<i32>,
+}
+
+#[pymethods]
+impl Grid4IntPy {
+    #[new]
+    fn new(dims: (i32, i32, i32, i32)) -> Self {
+        Grid4IntPy { inner: Grid4d::new(Vec4i::new(dims.0, dims.1, dims.2, dims.3)) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z, s.t)
+    }
+
+    fn set_const(&mut self, v: i32) {
+        self.inner.set_const(v);
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32, t: i32) -> PyResult<i32> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok(*self.inner.get(i, j, k, t))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, t: i32, v: i32) -> PyResult<()> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, t, v);
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+
+    fn write_uni(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_uni(&path, &self.inner))
+    }
+
+    fn write_raw(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_raw(&path, &self.inner))
+    }
+
+    fn read_uni(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_uni(&path, &mut self.inner))
+    }
+
+    fn read_raw(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_raw(&path, &mut self.inner))
+    }
+}
+
+#[pyclass(name = "Grid4Vec3")]
+struct Grid4Vec3Py {
+    inner: Grid4d<Vec3>,
+}
+
+#[pymethods]
+impl Grid4Vec3Py {
+    #[new]
+    fn new(dims: (i32, i32, i32, i32)) -> Self {
+        Grid4Vec3Py { inner: Grid4d::new(Vec4i::new(dims.0, dims.1, dims.2, dims.3)) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z, s.t)
+    }
+
+    fn set_const(&mut self, v: (f32, f32, f32)) {
+        self.inner.set_const(Vec3::new(v.0, v.1, v.2));
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32, t: i32) -> PyResult<(f32, f32, f32)> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok({ let v = self.inner.get(i, j, k, t); (v.x, v.y, v.z) })
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, t: i32, v: (f32, f32, f32)) -> PyResult<()> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, t, Vec3::new(v.0, v.1, v.2));
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+
+    fn write_uni(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_uni(&path, &self.inner))
+    }
+
+    fn write_raw(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_raw(&path, &self.inner))
+    }
+
+    fn read_uni(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_uni(&path, &mut self.inner))
+    }
+
+    fn read_raw(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_raw(&path, &mut self.inner))
+    }
+}
+
+#[pyclass(name = "Grid4Vec4")]
+struct Grid4Vec4Py {
+    inner: Grid4d<Vec4>,
+}
+
+#[pymethods]
+impl Grid4Vec4Py {
+    #[new]
+    fn new(dims: (i32, i32, i32, i32)) -> Self {
+        Grid4Vec4Py { inner: Grid4d::new(Vec4i::new(dims.0, dims.1, dims.2, dims.3)) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z, s.t)
+    }
+
+    fn set_const(&mut self, v: (f32, f32, f32, f32)) {
+        self.inner.set_const(Vec4::new(v.0, v.1, v.2, v.3));
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32, t: i32) -> PyResult<(f32, f32, f32, f32)> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok({ let v = self.inner.get(i, j, k, t); (v.x, v.y, v.z, v.t) })
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, t: i32, v: (f32, f32, f32, f32)) -> PyResult<()> {
+        if !in_bounds4(self.inner.get_size(), i, j, k, t) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, t, Vec4::new(v.0, v.1, v.2, v.3));
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+
+    fn write_uni(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_uni(&path, &self.inner))
+    }
+
+    fn write_raw(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid4d_raw(&path, &self.inner))
+    }
+
+    fn read_uni(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_uni(&path, &mut self.inner))
+    }
+
+    fn read_raw(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid4d_raw(&path, &mut self.inner))
+    }
+}
+
+#[pyfunction(name = "read_grid4d_slice")]
+fn read_grid4d_slice(path: String, t: i32, slice: &mut RealGridPy) -> PyResult<()> {
+    conv(mantarust::iogrids::read_grid4d_uni_slice(&path, t, &mut slice.inner))
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -837,6 +1080,11 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ParticleSystemPy>()?;
     m.add_class::<SmokePy>()?;
     m.add_class::<WaterPy>()?;
+    m.add_class::<Grid4RealPy>()?;
+    m.add_class::<Grid4IntPy>()?;
+    m.add_class::<Grid4Vec3Py>()?;
+    m.add_class::<Grid4Vec4Py>()?;
+    m.add_function(wrap_pyfunction!(read_grid4d_slice, m)?)?;
     m.add_class::<MeshPy>()?;
     m.add_class::<FluidSolverPy>()?;
     m.add_class::<NoiseFieldPy>()?;

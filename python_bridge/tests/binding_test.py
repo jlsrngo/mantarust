@@ -90,6 +90,36 @@ def main():
     assert c1 != c3
     e1 = noise.evaluate((16.0, 16.0, 16.0), 0, 0.0, 0.03125)
     print("NoiseField ok, curl=%s eval=%.4f" % (c1, e1))
+    g4 = mp.Grid4Real((2, 3, 2, 2))
+    assert g4.dims == (2, 3, 2, 2)
+    g4.set_const(1.5)
+    g4.set(1, 2, 1, 1, -2.5)
+    assert g4.get(1, 2, 1, 1) == -2.5
+    assert len(g4) == 24
+    u4 = os.path.join(out, "g4.uni")
+    g4.write_uni(u4)
+    g4b = mp.Grid4Real((2, 3, 2, 2))
+    g4b.read_uni(u4)
+    assert g4b.get(1, 2, 1, 1) == -2.5
+    r4 = os.path.join(out, "g4.raw")
+    g4.write_raw(r4)
+    g4c = mp.Grid4Real((2, 3, 2, 2))
+    g4c.read_raw(r4)
+    assert g4c.get(0, 0, 0, 0) == 1.5
+    sl = mp.RealGrid((2, 3, 2), True)
+    mp.read_grid4d_slice(u4, 1, sl)
+    assert abs(sl.get(1, 2, 1) - (-2.5)) < 1e-6
+    g4i = mp.Grid4Int((2, 2, 2, 2))
+    g4i.set_const(3)
+    u4i = os.path.join(out, "g4i.uni")
+    g4i.write_uni(u4i)
+    g4i2 = mp.Grid4Int((2, 2, 2, 2))
+    g4i2.read_uni(u4i)
+    assert g4i2.get(1, 1, 1, 1) == 3
+    g4v = mp.Grid4Vec4((2, 2, 2, 2))
+    g4v.set(1, 1, 1, 1, (1.0, 2.0, 3.0, 4.0))
+    assert g4v.get(1, 1, 1, 1) == (1.0, 2.0, 3.0, 4.0)
+    print("Grid4d ok")
     print("BINDING TEST PASS")
 
 
