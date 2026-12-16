@@ -191,6 +191,7 @@ struct SmokePy {
     mg: Option<Box<dyn MgPrecondition>>,
     time: f32,
     dims: Vec3i,
+    wind: VecGrid,
 }
 
 #[pymethods]
@@ -219,6 +220,7 @@ impl SmokePy {
             mg: None,
             time: 0.0,
             dims: size,
+            wind: VecGrid::mac_new(size, true),
         }
     }
 
@@ -265,7 +267,18 @@ impl SmokePy {
         self.time += dt;
         let dx = 1.0 / self.dims.max() as f32;
         mantarust::extforces::add_buoyancy(&self.flags, &self.temp, &mut self.vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 3.0 * dt, Some(&self.temp), self.time, dx);
+        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 5.0 * dt, Some(&self.temp), self.time, dx);
+        for k in 0..self.dims.z {
+            for j in 0..self.dims.y {
+                for i in 0..self.dims.x {
+                    let y = j as f32;
+                    let fx = dt * (1.6 * (0.6 * self.time + y * 0.16).sin() + 0.8 * (1.7 * self.time + k as f32 * 0.21).sin());
+                    let fz = dt * 1.2 * (0.5 * self.time + y * 0.13 + 1.7).cos();
+                    self.wind.set(i, j, k, Vec3::new(fx, 0.0, fz));
+                }
+            }
+        }
+        mantarust::extforces::add_force_field(&self.flags, &mut self.vel, &self.wind, None, true);
         let old_vel = self.vel.clone();
         conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
         for v in self.vel.data_mut().iter_mut() {
@@ -309,6 +322,7 @@ struct WaterPy {
     mg: Option<Box<dyn MgPrecondition>>,
     dims: Vec3i,
     step_count: u64,
+    wind: VecGrid,
 }
 
 #[pymethods]
@@ -372,6 +386,7 @@ impl WaterPy {
             mg: None,
             dims: size,
             step_count: 0,
+            wind: VecGrid::mac_new(size, true),
         }
     }
 

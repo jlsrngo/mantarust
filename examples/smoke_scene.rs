@@ -1,6 +1,6 @@
 use mantarust::advection::{advect_semi_lagrange, advect_semi_lagrange_mac};
 use mantarust::conjugategrad::MgPrecondition;
-use mantarust::extforces::add_buoyancy;
+use mantarust::extforces::{add_buoyancy, add_force_field};
 use mantarust::fileio::get_uni_file_size;
 use mantarust::grid::cell_type::{TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
@@ -106,9 +106,20 @@ fn main() {
     for frame in 0..frames {
         time += dt;
         let pulse = 0.55 + 0.45 * (time * 1.9).sin();
-        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse);
+        emit(&mut density, &mut temp, emitter + Vec3::new(1.8 * (time * 0.5).sin(), 0.0, 1.8 * (time * 0.4).cos()), 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
+        apply_simple_noise_vec3(&flags, &mut vel, &noise, 5.0 * dt, Some(&temp), time, dx);
+        let mut wind = VecGrid::mac_new(size, true);
+        for k in 0..size.z {
+            for j in 0..size.y {
+                for i in 0..size.x {
+                    let fx = dt * (1.6 * (0.6 * time + j as f32 * 0.16).sin() + 0.8 * (1.7 * time + k as f32 * 0.21).sin());
+                    let fz = dt * 1.2 * (0.5 * time + j as f32 * 0.13 + 1.7).cos();
+                    wind.set(i, j, k, Vec3::new(fx, 0.0, fz));
+                }
+            }
+        }
+        add_force_field(&flags, &mut vel, &wind, None, true);
         let old_vel = vel.clone();
         advect_semi_lagrange_mac(&flags, &old_vel, &mut vel, 1, 1.0, 1, 2, 1, dt).unwrap();
         for v in vel.data_mut().iter_mut() {
