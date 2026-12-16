@@ -1,0 +1,569 @@
+//! Port of upstream source/fileio/mantaio.h + ioutil.cpp (step 19A).
+//!
+//! Contains the Uni header structs (grid / mesh / particle), the legacy
+//! Uni header structs used by getUniFileSize, and the safeGzopen helper
+//! (upstream uses zlib gzFile; .uni files are gzip compressed).
+
+use crate::general::Error;
+use std::io::{Read as _, Write as _};
+use std::mem::size_of;
+
+/// STR_LEN_GRID (upstream iogrids.cpp).
+const STR_LEN_GRID: usize = 252;
+/// STR_LEN_PDATA (upstream iomeshes.cpp / ioparticles.cpp).
+const STR_LEN_PDATA: usize = 256;
+
+fn le_i32(b: &[u8], off: usize) -> i32 {
+    i32::from_ne_bytes(b[off..off + 4].try_into().unwrap())
+}
+
+fn le_u64(b: &[u8], off: usize) -> u64 {
+    u64::from_ne_bytes(b[off..off + 8].try_into().unwrap())
+}
+
+fn le_array<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
+    b[off..off + N].try_into().unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// UniHeader (v4, grid)
+// ---------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniHeader {
+    pub dim_x: i32,
+    pub dim_y: i32,
+    pub dim_z: i32,
+    pub grid_type: i32,
+    pub element_type: i32,
+    pub bytes_per_element: i32,
+    pub info: [u8; STR_LEN_GRID],
+    pub dim_t: i32,
+    pub timestamp: u64,
+}
+
+impl UniHeader {
+    pub fn new(dim_x: i32, dim_y: i32, dim_z: i32, grid_type: i32, element_type: i32, bytes_per_element: i32, dim_t: i32, timestamp: u64) -> Self {
+        UniHeader {
+            dim_x,
+            dim_y,
+            dim_z,
+            grid_type,
+            element_type,
+            bytes_per_element,
+            info: [0; STR_LEN_GRID],
+            dim_t,
+            timestamp,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<UniHeader>());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.grid_type.to_ne_bytes());
+        v.extend_from_slice(&self.element_type.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
+        v.extend_from_slice(&self.info);
+        v.extend_from_slice(&self.dim_t.to_ne_bytes());
+        v.extend_from_slice(&self.timestamp.to_ne_bytes());
+        v
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<UniHeader>() {
+            return Err(Error::new("UniHeader: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<UniHeader>()];
+        Ok(UniHeader {
+            dim_x: le_i32(b, 0),
+            dim_y: le_i32(b, 4),
+            dim_z: le_i32(b, 8),
+            grid_type: le_i32(b, 12),
+            element_type: le_i32(b, 16),
+            bytes_per_element: le_i32(b, 20),
+            info: le_array(b, 24),
+            dim_t: le_i32(b, 276),
+            timestamp: le_u64(b, 280),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UniLegacyHeader3 (legacy v3, used by ID MNT2 / M4T2)
+// ---------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniLegacyHeader3 {
+    pub dim_x: i32,
+    pub dim_y: i32,
+    pub dim_z: i32,
+    pub grid_type: i32,
+    pub element_type: i32,
+    pub bytes_per_element: i32,
+    pub info: [u8; STR_LEN_PDATA],
+    pub timestamp: u64,
+}
+
+impl UniLegacyHeader3 {
+    pub fn new(dim_x: i32, dim_y: i32, dim_z: i32, grid_type: i32, element_type: i32, bytes_per_element: i32, info: [u8; STR_LEN_PDATA], timestamp: u64) -> Self {
+        UniLegacyHeader3 {
+            dim_x,
+            dim_y,
+            dim_z,
+            grid_type,
+            element_type,
+            bytes_per_element,
+            info,
+            timestamp,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<UniLegacyHeader3>());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.grid_type.to_ne_bytes());
+        v.extend_from_slice(&self.element_type.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
+        v.extend_from_slice(&self.info);
+        v.extend_from_slice(&self.timestamp.to_ne_bytes());
+        v
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<UniLegacyHeader3>() {
+            return Err(Error::new("UniLegacyHeader3: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<UniLegacyHeader3>()];
+        Ok(UniLegacyHeader3 {
+            dim_x: le_i32(b, 0),
+            dim_y: le_i32(b, 4),
+            dim_z: le_i32(b, 8),
+            grid_type: le_i32(b, 12),
+            element_type: le_i32(b, 16),
+            bytes_per_element: le_i32(b, 20),
+            info: le_array(b, 24),
+            timestamp: le_u64(b, 280),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UniLegacyHeader (legacy DDF2)
+// ---------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniLegacyHeader {
+    pub dim_x: i32,
+    pub dim_y: i32,
+    pub dim_z: i32,
+    pub frames: i32,
+    pub elements: i32,
+    pub element_type: i32,
+    pub bytes_per_element: i32,
+    pub bytes_per_frame: i32,
+}
+
+impl UniLegacyHeader {
+    pub fn new(dim_x: i32, dim_y: i32, dim_z: i32, frames: i32, elements: i32, element_type: i32, bytes_per_element: i32, bytes_per_frame: i32) -> Self {
+        UniLegacyHeader {
+            dim_x,
+            dim_y,
+            dim_z,
+            frames,
+            elements,
+            element_type,
+            bytes_per_element,
+            bytes_per_frame,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<UniLegacyHeader>());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.frames.to_ne_bytes());
+        v.extend_from_slice(&self.elements.to_ne_bytes());
+        v.extend_from_slice(&self.element_type.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_frame.to_ne_bytes());
+        v
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UniLegacyHeader2 (legacy MNT1)
+// ---------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniLegacyHeader2 {
+    pub dim_x: i32,
+    pub dim_y: i32,
+    pub dim_z: i32,
+    pub grid_type: i32,
+    pub element_type: i32,
+    pub bytes_per_element: i32,
+}
+
+impl UniLegacyHeader2 {
+    pub fn new(dim_x: i32, dim_y: i32, dim_z: i32, grid_type: i32, element_type: i32, bytes_per_element: i32) -> Self {
+        UniLegacyHeader2 {
+            dim_x,
+            dim_y,
+            dim_z,
+            grid_type,
+            element_type,
+            bytes_per_element,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<UniLegacyHeader2>());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.grid_type.to_ne_bytes());
+        v.extend_from_slice(&self.element_type.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
+        v
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UniMeshHeader (mesh / particle Uni header; UniPartHeader is the same layout)
+// ---------------------------------------------------------------------------
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniMeshHeader {
+    pub dim: i32,
+    pub dim_x: i32,
+    pub dim_y: i32,
+    pub dim_z: i32,
+    pub element_type: i32,
+    pub bytes_per_element: i32,
+    pub info: [u8; STR_LEN_PDATA],
+    pub timestamp: u64,
+}
+
+/// Alias: upstream defines the same struct for particles (UniPartHeader).
+pub type UniPartHeader = UniMeshHeader;
+
+impl UniMeshHeader {
+    pub fn new(dim: i32, dim_x: i32, dim_y: i32, dim_z: i32, element_type: i32, bytes_per_element: i32, info: [u8; STR_LEN_PDATA], timestamp: u64) -> Self {
+        UniMeshHeader {
+            dim,
+            dim_x,
+            dim_y,
+            dim_z,
+            element_type,
+            bytes_per_element,
+            info,
+            timestamp,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<UniMeshHeader>());
+        v.extend_from_slice(&self.dim.to_ne_bytes());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.element_type.to_ne_bytes());
+        v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
+        v.extend_from_slice(&self.info);
+        v.extend_from_slice(&self.timestamp.to_ne_bytes());
+        v
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<UniMeshHeader>() {
+            return Err(Error::new("UniMeshHeader: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<UniMeshHeader>()];
+        Ok(UniMeshHeader {
+            dim: le_i32(b, 0),
+            dim_x: le_i32(b, 4),
+            dim_y: le_i32(b, 8),
+            dim_z: le_i32(b, 12),
+            element_type: le_i32(b, 16),
+            bytes_per_element: le_i32(b, 20),
+            info: le_array(b, 24),
+            timestamp: le_u64(b, 280),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// getUniFileSize + safeGzopen
+// ---------------------------------------------------------------------------
+
+/// Upstream: void getUniFileSize(const std::string& name, int& x, int& y, int& z, int* t = NULL, std::string* info = NULL);
+pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) {
+    *x = 0;
+    *y = 0;
+    *z = 0;
+    let file = match std::fs::File::open(name) {
+        Ok(f) => f,
+        Err(_) => {
+            *info = Some("<file not found>".to_string());
+            return;
+        }
+    };
+    let mut gz = flate2::read::GzDecoder::new(file);
+    let mut id = [0u8; 4];
+    if gz.read_exact(&mut id).is_err() {
+        return;
+    }
+    if id == *b"MNT2" || id == *b"M4T2" {
+        // legacy v3
+        let mut buf = [0u8; size_of::<UniLegacyHeader3>()];
+        if gz.read_exact(&mut buf).is_err() {
+            return;
+        }
+        match UniLegacyHeader3::from_bytes(&buf) {
+            Ok(h) => {
+                *x = h.dim_x;
+                *y = h.dim_y;
+                *z = h.dim_z;
+                if id == *b"M4T2" {
+                    // legacy v3 with frame index: read the extra int32
+                    let mut tb = [0u8; 4];
+                    if gz.read_exact(&mut tb).is_err() {
+                        return;
+                    }
+                    if let Some(tv) = t.as_mut() {
+                        *tv = i32::from_ne_bytes(tb);
+                    }
+                }
+            }
+            Err(_) => return,
+        }
+    } else if id == *b"MNT3" || id == *b"M4T3" {
+        // v4
+        let mut buf = [0u8; size_of::<UniHeader>()];
+        if gz.read_exact(&mut buf).is_err() {
+            return;
+        }
+        match UniHeader::from_bytes(&buf) {
+            Ok(h) => {
+                *x = h.dim_x;
+                *y = h.dim_y;
+                *z = h.dim_z;
+                if let Some(tv) = t.as_mut() {
+                    *tv = h.dim_t;
+                }
+            }
+            Err(_) => return,
+        }
+    } else {
+        return;
+    }
+    let mut s = format!("{},{},{}", x, y, z);
+    if let Some(tv) = t.as_ref() {
+        if *tv > 0 {
+            s.push(',');
+            s.push_str(&tv.to_string());
+        }
+    }
+    *info = Some(s);
+}
+
+// ---------------------------------------------------------------------------
+// safeGzopen
+// ---------------------------------------------------------------------------
+
+/// Upstream: void *safeGzopen(const char *filename, const char *mode);
+/// We return a handle that can be read (mode "rb") or written (mode "wb").
+pub enum GzFile {
+    Read(flate2::read::GzDecoder<std::fs::File>),
+    Write(flate2::write::GzEncoder<std::fs::File>),
+}
+
+impl GzFile {
+    pub fn is_read(&self) -> bool {
+        matches!(self, GzFile::Read(_))
+    }
+    pub fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        match self {
+            GzFile::Read(d) => d.read_exact(buf),
+            _ => Err(std::io::Error::new(std::io::ErrorKind::Other, "GzFile is write mode")),
+        }
+    }
+    pub fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            GzFile::Write(e) => e.write_all(buf),
+            _ => Err(std::io::Error::new(std::io::ErrorKind::Other, "GzFile is read mode")),
+        }
+    }
+}
+
+/// Upstream: void *safeGzopen(const char *filename, const char *mode);
+pub fn safe_gzopen(filename: &str, mode: &str) -> Option<GzFile> {
+    if mode.starts_with('r') {
+        let file = std::fs::File::open(filename).ok()?;
+        Some(GzFile::Read(flate2::read::GzDecoder::new(file)))
+    } else {
+        let file = std::fs::File::create(filename).ok()?;
+        Some(GzFile::Write(flate2::write::GzEncoder::new(file, flate2::Compression::default())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write as _;
+    use std::mem::size_of;
+
+    fn temp_path(name: &str) -> String {
+        std::env::temp_dir().join(name).to_str().unwrap().to_string()
+    }
+
+    fn write_gz_file(path: &str, data: &[u8]) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = GzEncoder::new(file, Compression::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap();
+    }
+
+    #[test]
+    fn uni_header_layout_and_roundtrip() {
+        let h = UniHeader::new(2, 3, 4, 5, 1, 4, 0, 1234567890123456789u64);
+        let bytes = h.to_bytes();
+        assert_eq!(bytes.len(), size_of::<UniHeader>());
+        assert_eq!(size_of::<UniHeader>(), 288);
+        let h2 = UniHeader::from_bytes(&bytes).unwrap();
+        assert_eq!(h, h2);
+        // manual byte layout check
+        assert_eq!(bytes[0..4].to_vec(), 2i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[4..8].to_vec(), 3i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[8..12].to_vec(), 4i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[12..16].to_vec(), 5i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[16..20].to_vec(), 1i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[20..24].to_vec(), 4i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[276..280].to_vec(), 0i32.to_ne_bytes().to_vec());
+        assert_eq!(bytes[280..288].to_vec(), 1234567890123456789u64.to_ne_bytes().to_vec());
+    }
+
+    #[test]
+    fn uni_mesh_header_and_part_header_layout() {
+        let info = [0u8; STR_LEN_PDATA];
+        let h = UniMeshHeader::new(7, 1, 2, 3, 1, 4, info, 99u64);
+        let bytes = h.to_bytes();
+        assert_eq!(bytes.len(), size_of::<UniMeshHeader>());
+        assert_eq!(size_of::<UniMeshHeader>(), 288);
+        let h2 = UniMeshHeader::from_bytes(&bytes).unwrap();
+        assert_eq!(h, h2);
+        // UniPartHeader is a type alias with the same layout
+        let p = UniPartHeader::new(7, 1, 2, 3, 1, 4, info, 99u64);
+        assert_eq!(p.to_bytes(), bytes);
+    }
+
+    #[test]
+    fn uni_legacy_headers_layout() {
+        assert_eq!(size_of::<UniLegacyHeader3>(), 288);
+        assert_eq!(size_of::<UniLegacyHeader>(), 32);
+        assert_eq!(size_of::<UniLegacyHeader2>(), 24);
+        let info = [0u8; STR_LEN_PDATA];
+        let h = UniLegacyHeader3::new(5, 6, 7, 8, 9, 10, info, 77u64);
+        let bytes = h.to_bytes();
+        assert_eq!(bytes.len(), size_of::<UniLegacyHeader3>());
+        let h2 = UniLegacyHeader3::from_bytes(&bytes).unwrap();
+        assert_eq!(h, h2);
+        let l = UniLegacyHeader::new(1, 2, 3, 4, 5, 6, 7, 8);
+        assert_eq!(l.to_bytes().len(), 32);
+        let l2 = UniLegacyHeader2::new(1, 2, 3, 4, 5, 6);
+        assert_eq!(l2.to_bytes().len(), 24);
+    }
+
+    #[test]
+    fn get_uni_file_size_v4() {
+        // build a gzipped .uni file: ID MNT3 + UniHeader(2,3,4) + payload
+        let h = UniHeader::new(2, 3, 4, 5, 1, 4, 0, 0);
+        let mut data = b"MNT3".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        data.extend_from_slice(&[0u8; 16]);
+        let path = temp_path("mantarust_test_uni_v4.uni");
+        write_gz_file(&path, &data);
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = None;
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (2, 3, 4));
+        assert_eq!(info_opt, Some("2,3,4".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_legacy_v3() {
+        // ID MNT2 + UniLegacyHeader3(5,6,7)
+        let h = UniLegacyHeader3::new(5, 6, 7, 8, 9, 10, [0u8; STR_LEN_PDATA], 0);
+        let mut data = b"MNT2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        let path = temp_path("mantarust_test_uni_v3.uni");
+        write_gz_file(&path, &data);
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = None;
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (5, 6, 7));
+        assert_eq!(info_opt, Some("5,6,7".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_m4t2_reads_dim_t() {
+        let h = UniLegacyHeader3::new(1, 2, 3, 4, 5, 6, [0u8; STR_LEN_PDATA], 0);
+        let mut data = b"M4T2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        data.extend_from_slice(&9i32.to_ne_bytes()); // dimT
+        let path = temp_path("mantarust_test_uni_m4t2.uni");
+        write_gz_file(&path, &data);
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = Some(0);
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (1, 2, 3));
+        assert_eq!(t_opt, Some(9));
+        assert_eq!(info_opt, Some("1,2,3,9".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_missing_file() {
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = None;
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size("definitely_missing_file_12345.uni", &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (0, 0, 0));
+        assert_eq!(info_opt, Some("<file not found>".to_string()));
+    }
+
+    #[test]
+    fn safe_gzopen_missing_file_read() {
+        let f = safe_gzopen("definitely_missing_file_12345.uni", "rb");
+        assert!(f.is_none());
+    }
+
+    #[test]
+    fn safe_gzopen_write_creates_file() {
+        let path = temp_path("mantarust_test_safegz.uni");
+        let f = safe_gzopen(&path, "wb1");
+        assert!(f.is_some());
+        assert!(!f.as_ref().unwrap().is_read());
+        let _ = std::fs::remove_file(&path);
+    }
+}

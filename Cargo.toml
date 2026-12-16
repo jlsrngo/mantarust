@@ -7,3 +7,4 @@ description = "Rust port of Mantaflow (incremental, file-by-file following the C
 repository = "https://github.com/jlsrngo/mantarust"
 
 [dependencies]
+flate2 = "1"
