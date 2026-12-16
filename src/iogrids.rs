@@ -1,9 +1,10 @@
-//! Port of upstream source/fileio/iogrids.cpp (step 19B, part 1: raw grid I/O).
+//! Port of upstream source/fileio/iogrids.cpp (step 19B).
 //!
-//! This first part implements the raw formats: writeGridRaw/readGridRaw
-//! for Grid<int>, Grid<Real> and Grid<Vec3>. The files are gzip
-//! compressed (upstream uses gzFile via safeGzopen; the Rust port uses
-//! flate2 directly so the gzip stream can be finalized).
+//! Implements save/load for Grid<int>, Grid<Real> and Grid<Vec3> in the
+//! Raw (gzip dump), Txt (write only, as upstream), Uni (MNT3 + legacy
+//! MNT2/MNT1/DDF2 read), Vol (Real only) and Numpy (.npy/.npz) formats,
+//! plus Grid4d Raw/Uni (including slice reads). Gzip handling uses
+//! flate2 (upstream uses zlib gzFile via safeGzopen).
 
 use crate::general::{Error, MuTime};
 use crate::grid::{Grid, GridType};
@@ -744,6 +745,384 @@ pub fn read_grid4d_uni_cleanup(handle: Option<Grid4dUniHandle>) {
     drop(handle);
 }
 
+// ---------------------------------------------------------------------------
+// Numpy (writeGridNumpy / readGridNumpy, .npy and .npz; getNpzFileSize)
+// ---------------------------------------------------------------------------
+
+/// Element contract for the numpy file formats. DESCR is the numpy dtype
+/// string ('<i4' / '<f4'); U_DIM is the trailing component axis in the
+/// stored shape (1 for scalars, 3 for Vec3).
+pub trait NumpyCell: GridPayload {
+    const DESCR: &'static str;
+    const U_DIM: usize;
+}
+impl NumpyCell for i32 {
+    const DESCR: &'static str = "<i4";
+    const U_DIM: usize = 1;
+}
+impl NumpyCell for Real {
+    const DESCR: &'static str = "<f4";
+    const U_DIM: usize = 1;
+}
+impl NumpyCell for Vec3 {
+    const DESCR: &'static str = "<f4";
+    const U_DIM: usize = 3;
+}
+
+fn write_file_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
+    let mut file = std::fs::File::create(path)
+        .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
+    file.write_all(data)
+        .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
+    Ok(())
+}
+
+fn read_file_bytes(path: &str, what: &str) -> Result<Vec<u8>, Error> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
+        .map_err(|e| Error::new(format!("{}: can't read '{}': {}", what, path, e)))?;
+    Ok(buf)
+}
+
+fn npy_is_npz(name: &str) -> bool {
+    match name.rfind('.') {
+        Some(i) => &name[i + 1..] == "npz",
+        None => false,
+    }
+}
+
+/// Build a .npy v1.0 byte stream. Upstream shape is (dimZ, dimY, dimX, uDim);
+/// in C order the payload bytes equal the grid's flat data order.
+fn build_npy_bytes<T: NumpyCell>(grid: &Grid<T>) -> Vec<u8> {
+    let shape = [
+        grid.get_size_z() as usize,
+        grid.get_size_y() as usize,
+        grid.get_size_x() as usize,
+        T::U_DIM,
+    ];
+    let dict = format!(
+        "{{'descr': '{}', 'fortran_order': False, 'shape': ({}, {}, {}, {}), }}",
+        T::DESCR, shape[0], shape[1], shape[2], shape[3]
+    );
+    let mut header_len = dict.len() + 1;
+    while (10 + header_len) % 64 != 0 {
+        header_len += 1;
+    }
+    let mut header = dict;
+    while header.len() + 1 < header_len {
+        header.push(' ');
+    }
+    header.push('\n');
+    let mut out: Vec<u8> = vec![0x93, b'N', b'U', b'M', b'P', b'Y', 1, 0];
+    out.extend_from_slice(&(header_len as u16).to_ne_bytes());
+    out.extend_from_slice(header.as_bytes());
+    T::write_cells(grid.data(), &mut out);
+    out
+}
+
+struct NpyInfo {
+    descr: String,
+    shape: Vec<usize>,
+    data_offset: usize,
+}
+
+fn npy_extract_quoted(header: &str, key: &str) -> Option<String> {
+    let idx = header.find(key)?;
+    let after_key = &header[idx + key.len()..];
+    let colon = after_key.find(':')?;
+    let rest = &after_key[colon + 1..];
+    let start = rest.find(['\'', '"'])?;
+    let quote = rest[start..].chars().next()?;
+    let end = rest[start + 1..].find(quote)?;
+    Some(rest[start + 1..start + 1 + end].to_string())
+}
+
+fn parse_npy(data: &[u8]) -> Result<NpyInfo, Error> {
+    if data.len() < 10 || data[0] != 0x93 || &data[1..6] != b"NUMPY" {
+        return Err(Error::new("readGridNumpy: not a .npy file"));
+    }
+    let major = data[6];
+    let (header_len, start) = if major == 1 {
+        (u16::from_ne_bytes(data[8..10].try_into().unwrap()) as usize, 10usize)
+    } else if major == 2 || major == 3 {
+        if data.len() < 12 {
+            return Err(Error::new("readGridNumpy: truncated .npy header"));
+        }
+        (u32::from_ne_bytes(data[8..12].try_into().unwrap()) as usize, 12usize)
+    } else {
+        return Err(Error::new(format!("readGridNumpy: unsupported .npy version {}", major)));
+    };
+    if data.len() < start + header_len {
+        return Err(Error::new("readGridNumpy: truncated .npy header"));
+    }
+    let header = String::from_utf8_lossy(&data[start..start + header_len]).to_string();
+    if let Some(i) = header.find("fortran_order") {
+        let tail = &header[i..];
+        let seg_end = tail.find(',').unwrap_or(tail.len());
+        if tail[..seg_end].contains("True") {
+            return Err(Error::new("readGridNumpy: fortran_order .npy not supported"));
+        }
+    }
+    let descr = npy_extract_quoted(&header, "descr")
+        .ok_or_else(|| Error::new("readGridNumpy: no descr in .npy header"))?;
+    let sidx = header.find("shape")
+        .ok_or_else(|| Error::new("readGridNumpy: no shape in .npy header"))?;
+    let rest = &header[sidx..];
+    let open = rest.find('(').ok_or_else(|| Error::new("readGridNumpy: bad shape in .npy header"))?;
+    let close_rel = rest[open..].find(')').ok_or_else(|| Error::new("readGridNumpy: bad shape in .npy header"))?;
+    let inner = &rest[open + 1..open + close_rel];
+    let mut shape: Vec<usize> = Vec::new();
+    for part in inner.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.parse::<usize>() {
+            Ok(v) => shape.push(v),
+            Err(_) => return Err(Error::new("readGridNumpy: bad shape in .npy header")),
+        }
+    }
+    Ok(NpyInfo { descr, shape, data_offset: start + header_len })
+}
+
+fn rd_u16(data: &[u8], off: usize) -> Result<u16, Error> {
+    if off + 2 > data.len() {
+        return Err(Error::new(format!("readGridNumpy: npz truncated at {}", off)));
+    }
+    Ok(u16::from_ne_bytes(data[off..off + 2].try_into().unwrap()))
+}
+
+fn rd_u32(data: &[u8], off: usize) -> Result<u32, Error> {
+    if off + 4 > data.len() {
+        return Err(Error::new(format!("readGridNumpy: npz truncated at {}", off)));
+    }
+    Ok(u32::from_ne_bytes(data[off..off + 4].try_into().unwrap()))
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn push_u16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_ne_bytes());
+}
+
+fn push_u32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_ne_bytes());
+}
+
+/// Minimal ZIP archive with a single stored (uncompressed) entry,
+/// like cnpy's npz output.
+fn zip_store(entry_name: &str, payload: &[u8]) -> Vec<u8> {
+    let name = entry_name.as_bytes();
+    let crc = crc32_ieee(payload);
+    let size = payload.len() as u32;
+    let mut out = Vec::new();
+    // local file header
+    push_u32(&mut out, 0x0403_4b50);
+    push_u16(&mut out, 20);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0x0021);
+    push_u32(&mut out, crc);
+    push_u32(&mut out, size);
+    push_u32(&mut out, size);
+    push_u16(&mut out, name.len() as u16);
+    push_u16(&mut out, 0);
+    out.extend_from_slice(name);
+    out.extend_from_slice(payload);
+    let cd_offset = out.len() as u32;
+    // central directory
+    let cd_start = out.len();
+    push_u32(&mut out, 0x0201_4b50);
+    push_u16(&mut out, 20);
+    push_u16(&mut out, 20);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0x0021);
+    push_u32(&mut out, crc);
+    push_u32(&mut out, size);
+    push_u32(&mut out, size);
+    push_u16(&mut out, name.len() as u16);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u32(&mut out, 0);
+    push_u32(&mut out, 0);
+    out.extend_from_slice(name);
+    let cd_size = (out.len() - cd_start) as u32;
+    // end of central directory
+    push_u32(&mut out, 0x0605_4b50);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 1);
+    push_u16(&mut out, 1);
+    push_u32(&mut out, cd_size);
+    push_u32(&mut out, cd_offset);
+    push_u16(&mut out, 0);
+    out
+}
+
+/// Extract one entry from a ZIP archive (stored or deflate methods).
+fn zip_find_entry(data: &[u8], wanted: &str) -> Result<Vec<u8>, Error> {
+    if data.len() < 22 {
+        return Err(Error::new("readGridNumpy: npz too short"));
+    }
+    let sig: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    let low = data.len().saturating_sub(65557);
+    let mut eocd: Option<usize> = None;
+    let mut i = data.len() - 22;
+    loop {
+        if data[i..i + 4] == sig {
+            eocd = Some(i);
+            break;
+        }
+        if i == low {
+            break;
+        }
+        i -= 1;
+    }
+    let eocd = eocd.ok_or_else(|| Error::new("readGridNumpy: npz end of central directory not found"))?;
+    let total = rd_u16(data, eocd + 10)? as usize;
+    let cd_offset = rd_u32(data, eocd + 16)? as usize;
+    let mut off = cd_offset;
+    for _ in 0..total {
+        if off + 46 > data.len() {
+            return Err(Error::new("readGridNumpy: npz truncated central directory"));
+        }
+        if rd_u32(data, off)? != 0x0201_4b50 {
+            return Err(Error::new("readGridNumpy: npz bad central directory signature"));
+        }
+        let method = rd_u16(data, off + 10)?;
+        let comp = rd_u32(data, off + 20)? as usize;
+        let name_len = rd_u16(data, off + 28)? as usize;
+        let extra_len = rd_u16(data, off + 30)? as usize;
+        let comment_len = rd_u16(data, off + 32)? as usize;
+        let local_off = rd_u32(data, off + 42)? as usize;
+        let ns = off + 46;
+        if ns + name_len > data.len() {
+            return Err(Error::new("readGridNumpy: npz truncated entry name"));
+        }
+        let name = String::from_utf8_lossy(&data[ns..ns + name_len]).to_string();
+        if name == wanted {
+            if local_off + 30 > data.len() || rd_u32(data, local_off)? != 0x0403_4b50 {
+                return Err(Error::new("readGridNumpy: npz bad local header"));
+            }
+            let lname = rd_u16(data, local_off + 26)? as usize;
+            let lextra = rd_u16(data, local_off + 28)? as usize;
+            let ds = local_off + 30 + lname + lextra;
+            if ds + comp > data.len() {
+                return Err(Error::new("readGridNumpy: npz truncated entry data"));
+            }
+            if method == 0 {
+                return Ok(data[ds..ds + comp].to_vec());
+            } else if method == 8 {
+                let mut dec = flate2::read::DeflateDecoder::new(&data[ds..ds + comp]);
+                let mut out = Vec::new();
+                dec.read_to_end(&mut out)
+                    .map_err(|e| Error::new(format!("readGridNumpy: npz inflate failed: {}", e)))?;
+                return Ok(out);
+            } else {
+                return Err(Error::new(format!("readGridNumpy: npz unsupported compression method {}", method)));
+            }
+        }
+        off += 46 + name_len + extra_len + comment_len;
+    }
+    Err(Error::new(format!("readGridNumpy: npz entry '{}' not found", wanted)))
+}
+
+fn load_npy_bytes(name: &str) -> Result<Vec<u8>, Error> {
+    let raw = read_file_bytes(name, "readGridNumpy")?;
+    if npy_is_npz(name) {
+        zip_find_entry(&raw, "arr_0.npy").or_else(|_| zip_find_entry(&raw, "arr_0"))
+    } else {
+        Ok(raw)
+    }
+}
+
+/// Upstream: template <class T> int writeGridNumpy(const string& name, Grid<T>* grid);
+pub fn write_grid_numpy<T: NumpyCell>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
+    let npy = build_npy_bytes(grid);
+    let bytes = if npy_is_npz(name) {
+        zip_store("arr_0.npy", &npy)
+    } else {
+        npy
+    };
+    write_file_bytes(name, &bytes, "writeGridNumpy")
+}
+
+/// Upstream: template <class T> int readGridNumpy(const string& name, Grid<T>* grid);
+pub fn read_grid_numpy<T: NumpyCell>(name: &str, grid: &mut Grid<T>) -> Result<(), Error> {
+    let bytes = load_npy_bytes(name)?;
+    let info = parse_npy(&bytes)?;
+    let sx = grid.get_size_x();
+    let sy = grid.get_size_y();
+    let sz = grid.get_size_z();
+    if info.shape.len() != 4
+        || info.shape[0] != sz as usize
+        || info.shape[1] != sy as usize
+        || info.shape[2] != sx as usize
+        || info.shape[3] != T::U_DIM
+    {
+        return Err(Error::new(format!("readGridNumpy: grid dim doesn't match: {:?} vs {}x{}x{}x{}", info.shape, sz, sy, sx, T::U_DIM)));
+    }
+    let body: &str = match info.descr.chars().next() {
+        Some('>') => return Err(Error::new("readGridNumpy: big-endian dtype not supported")),
+        Some('<') | Some('|') | Some('=') => &info.descr[1..],
+        _ => &info.descr[..],
+    };
+    if body != &T::DESCR[1..] {
+        return Err(Error::new(format!("readGridNumpy: dtype doesn't match: {} vs {}", info.descr, T::DESCR)));
+    }
+    let payload = &bytes[info.data_offset..];
+    let num = grid.data().len();
+    let expected = num * T::cell_size();
+    if payload.len() < expected {
+        return Err(Error::new(format!("readGridNumpy: file too short: {} bytes, expected {}", payload.len(), expected)));
+    }
+    let cells = T::read_cells(&payload[..expected], num);
+    *grid.data_mut() = cells;
+    Ok(())
+}
+
+/// Upstream: void getNpzFileSize(const string& name, int& x, int& y, int& z, int* t, std::string* info);
+pub fn get_npz_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) {
+    *x = 0;
+    *y = 0;
+    *z = 0;
+    let bytes = match load_npy_bytes(name) {
+        Ok(b) => b,
+        Err(_) => {
+            *info = Some("<file not found>".to_string());
+            return;
+        }
+    };
+    if let Ok(parsed) = parse_npy(&bytes) {
+        if parsed.shape.len() == 4 {
+            *z = parsed.shape[0] as i32;
+            *y = parsed.shape[1] as i32;
+            *x = parsed.shape[2] as i32;
+            if let Some(tv) = t.as_mut() {
+                *tv = 0;
+            }
+            *info = Some(format!("{},{},{}", x, y, z));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,6 +1246,92 @@ mod tests {
         write_gz_file(&path, b"M4T3");
         let mut dst = Grid4d::<Real>::new(crate::vector4d::Vec4i::new(2, 2, 1, 1));
         assert!(read_grid4d_uni(&path, &mut dst).is_err());
+    }
+
+    #[test]
+    fn numpy_real_roundtrip_npy_and_size() {
+        let size = Vec3i::new(4, 3, 2);
+        let mut src = Grid::<Real>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real * 0.5 - 3.0;
+        }
+        let path = temp_path("mantarust_grid_real.npy");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut dst = Grid::<Real>::new(size, true);
+        read_grid_numpy(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = Some(7);
+        let mut info_opt: Option<String> = None;
+        get_npz_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (4, 3, 2));
+        assert_eq!(t_opt, Some(0));
+        assert_eq!(info_opt, Some("4,3,2".to_string()));
+    }
+
+    #[test]
+    fn numpy_int_roundtrip_npy() {
+        let size = Vec3i::new(2, 3, 4);
+        let mut src = Grid::<i32>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as i32 * 3 - 7;
+        }
+        let path = temp_path("mantarust_grid_int.npy");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut dst = Grid::<i32>::new(size, true);
+        read_grid_numpy(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn numpy_vec3_roundtrip_npy() {
+        let size = Vec3i::new(2, 2, 1);
+        let mut src = Grid::<Vec3>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = Vec3::new(idx as Real * 0.5, idx as Real * -1.5, idx as Real);
+        }
+        let path = temp_path("mantarust_grid_vec3.npy");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut dst = Grid::<Vec3>::new(size, true);
+        read_grid_numpy(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn numpy_real_roundtrip_npz() {
+        let size = Vec3i::new(3, 2, 2);
+        let mut src = Grid::<Real>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real * 1.25 - 2.0;
+        }
+        let path = temp_path("mantarust_grid_real.npz");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut dst = Grid::<Real>::new(size, true);
+        read_grid_numpy(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn numpy_wrong_dims_err() {
+        let src = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        let path = temp_path("mantarust_grid_wrongdims.npy");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut dst = Grid::<Real>::new(Vec3i::new(3, 2, 1), true);
+        assert!(read_grid_numpy(&path, &mut dst).is_err());
+    }
+
+    #[test]
+    fn numpy_truncated_err() {
+        let src = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        let path = temp_path("mantarust_grid_trunc.npy");
+        write_grid_numpy(&path, &src).unwrap();
+        let mut b = std::fs::read(&path).unwrap();
+        b.truncate(b.len() - 2);
+        std::fs::write(&path, &b).unwrap();
+        let mut dst = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        assert!(read_grid_numpy(&path, &mut dst).is_err());
     }
 
     #[test]
