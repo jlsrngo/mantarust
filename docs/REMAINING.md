@@ -301,9 +301,11 @@ Audit statis per fungsi terhadap upstream, dengan perbaikan berikut:
   Err (assertMsg upstream). Signature kini mengembalikan Result.
 - readGridUni MNT3: cek bytesPerElement ditambahkan; MNT1: cek gridType
   persis (bukan unify), keduanya sesuai assert upstream.
-- Txt: urutan loop FOR_IJK upstream (k, j, i), koordinat via Display
-  Vec3i "[i,j,k]", nilai Real diformat %g C++ (helper format_f32_g di
-  src/fileio.rs), nilai Vec3 via Display/toString upstream.
+- Txt: upstream writeGridTxt punya bug missing-braces — return 0
+  tanpa kurung kurawal di bawah if (!ofs.good()), sehingga selalu
+  gagal tanpa menulis apa pun (file dibuat kosong lalu return 0).
+  Port Rust mereplikasi bug ini persis; formatter %g tetap dipakai
+  jalur Obj yang memang hidup.
 - Obj: nilai yang ditulis memakai format %g yang sama; reader memakai
   semantik token-stream operator>> upstream (argumen boleh lintas baris,
   sisa baris terakhir yang terpakai dibuang).
@@ -317,6 +319,21 @@ Audit statis per fungsi terhadap upstream, dengan perbaikan berikut:
   (Compression::fast()); safe_gzopen mem-parse digit level dari mode
   seperti gzopen.
 
+- Reader biner meniru semantik gzread upstream: payload pendek
+  mengisi sebagian buffer tujuan (termasuk sel parsial terakhir)
+  dengan urutan assert yang sama (resize mdata/pdata/partikel
+  terjadi sebelum assert tipe; Uni/Grid4d tanpa assert jumlah byte
+  sesudah baca sehingga tetap sukses; Raw/Vol/mdata/pdata/partikel
+  assert sesudah isi parsial). ID tak dikenal: mdata/pdata/
+  partikel/Grid4d = sukses diam-diam tanpa perubahan; Grid3d = Err
+  (errMsg upstream). Stream gzip terpotong/rusak dilaporkan lewat
+  kegagalan gzclose sesudah pengisian parsial.
+- Normal mesh bit-exact: bobot 1/(l0*l2) pada computeVertexNormals
+  dihitung double lalu per komponen di-cast (operator* skalar
+  bertemplat S2 di vectorbase.h), dan normalize memakai reciprocal
+  double yang di-cast ke float (operator*= bertipe float) —
+  diverifikasi bit-per-bit melawan binary upstream.
+
 Residu yang secara prinsip tidak bisa byte-identical pada rewrite ini:
 
 - Byte terkompresi .gz berbeda (implementasi deflate zlib vs flate2);
@@ -326,14 +343,23 @@ Residu yang secara prinsip tidak bisa byte-identical pada rewrite ini:
   field ini selain menyalinnya mentah.
 - Metadata container .npz (header direktori zip cnpy vs writer lokal);
   payload .npy di dalamnya identik.
-- Jalur error: exception/assertMsg C++ dipetakan ke Err; ID tak dikenal
-  pada mdata/pdata/partikel yang oleh upstream diabaikan diam-diam
-  (return sukses) di Rust menghasilkan Err sesuai kriteria step 19.
-- Saat kegagalan baca, upstream dapat meninggalkan objek tujuan terisi
-  sebagian; Rust memeriksa panjang data lebih dulu sehingga objek
-  tujuan tidak berubah.
+- Penulis .npy cnpy upstream korup untuk semua tipe (descr '?104',
+  payload ditulis dengan stride 104 byte/elemen melewati data —
+  garbage heap yang tidak deterministik antar-run). File hasil
+  tulisan Rust benar ('<f4'/'<i4') dan dapat dibaca kedua sisi;
+  file hasil tulisan C++ ditolak kedua reader dengan keadaan
+  target yang sama. Menyalin writer korup ini tidak bermakna
+  karena outputnya sendiri tidak deterministik.
+- Jalur error yang tersisa sebagai perbedaan representasi: teks
+  pesan exception/assertMsg C++ (berisi file:line upstream) vs
+  pesan Err Rust; kategori gagal dan keadaan objek akhir sama.
 
-Catatan verifikasi: perbandingan ini audit kode + fixture byte per
-layout upstream (termasuk fixture DDF2 baru). Eksekusi silang melawan
-binary C++ asli belum dilakukan karena build upstream penuh
-(CMake + preprocessor + toolchain C++) di luar sesi ini.
+Verifikasi diferensial (dilakukan): upstream dibangun (VS2022,
+Release, NOPYTHON, presisi float) dan dibandingkan melalui harness
+gen/readall/readbad/info pada korpus kecil yang sama — hasil akhir
+0 kegagalan: dump nilai bit-exact sama dua arah (C++ menulis, Rust
+membaca, dan sebaliknya), 30 kasus file-cacat sama kategori dan
+keadaan akhirnya (termasuk fill parsial dan efek resize), info
+header sama, payload terdekompresi sama, Obj/Vol/Txt byte sama.
+Harness diferensial tidak masuk repo (butuh library C++ upstream
+untuk di-build); metodologi dan hasil diringkas di sini.
