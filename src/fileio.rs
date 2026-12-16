@@ -195,6 +195,25 @@ impl UniLegacyHeader {
     }
 }
 
+impl UniLegacyHeader {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<UniLegacyHeader>() {
+            return Err(Error::new("UniLegacyHeader: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<UniLegacyHeader>()];
+        Ok(UniLegacyHeader {
+            dim_x: le_i32(b, 0),
+            dim_y: le_i32(b, 4),
+            dim_z: le_i32(b, 8),
+            frames: le_i32(b, 12),
+            elements: le_i32(b, 16),
+            element_type: le_i32(b, 20),
+            bytes_per_element: le_i32(b, 24),
+            bytes_per_frame: le_i32(b, 28),
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // UniLegacyHeader2 (legacy MNT1)
 // ---------------------------------------------------------------------------
@@ -230,6 +249,23 @@ impl UniLegacyHeader2 {
         v.extend_from_slice(&self.element_type.to_ne_bytes());
         v.extend_from_slice(&self.bytes_per_element.to_ne_bytes());
         v
+    }
+}
+
+impl UniLegacyHeader2 {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<UniLegacyHeader2>() {
+            return Err(Error::new("UniLegacyHeader2: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<UniLegacyHeader2>()];
+        Ok(UniLegacyHeader2 {
+            dim_x: le_i32(b, 0),
+            dim_y: le_i32(b, 4),
+            dim_z: le_i32(b, 8),
+            grid_type: le_i32(b, 12),
+            element_type: le_i32(b, 16),
+            bytes_per_element: le_i32(b, 20),
+        })
     }
 }
 
@@ -417,7 +453,6 @@ mod tests {
     use super::*;
     use flate2::write::GzEncoder;
     use flate2::Compression;
-    use std::io::Write as _;
     use std::mem::size_of;
 
     fn temp_path(name: &str) -> String {

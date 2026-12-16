@@ -5,9 +5,13 @@
 //! compressed (upstream uses gzFile via safeGzopen; the Rust port uses
 //! flate2 directly so the gzip stream can be finalized).
 
-use crate::general::Error;
-use crate::grid::Grid;
+use crate::general::{Error, MuTime};
+use crate::grid::{Grid, GridType};
 use crate::vectorbase::{Real, Vec3};
+use crate::fileio::{UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use std::io::{Read as _, Write as _};
 use std::mem::size_of;
 
@@ -162,6 +166,173 @@ pub fn write_grids_txt(_name: &str) -> Result<(), Error> {
     Err(Error::new("writeGridsTxt: writing multiple grids to one .txt file not supported yet"))
 }
 
+// ---------------------------------------------------------------------------
+// Uni (writeGridUni / readGridUni; legacy MNT2 / MNT1 / DDF2 read)
+// ---------------------------------------------------------------------------
+
+/// Upstream: static int unifyGridType(int type).
+fn unify_grid_type(mut t: i32) -> i32 {
+    // real <> levelset
+    if t & GridType::TypeReal.as_i32() != 0 { t |= GridType::TypeLevelset.as_i32(); }
+    if t & GridType::TypeLevelset.as_i32() != 0 { t |= GridType::TypeReal.as_i32(); }
+    // vec3 <> mac
+    if t & GridType::TypeVec3.as_i32() != 0 { t |= GridType::TypeMAC.as_i32(); }
+    if t & GridType::TypeMAC.as_i32() != 0 { t |= GridType::TypeVec3.as_i32(); }
+    t
+}
+
+/// Upstream elementType assignment in writeGridUni.
+fn grid_element_type(t: i32) -> Option<i32> {
+    if t & GridType::TypeInt.as_i32() != 0 { Some(0) }
+    else if t & GridType::TypeReal.as_i32() != 0 { Some(1) }
+    else if t & (GridType::TypeVec3.as_i32() | GridType::TypeMAC.as_i32()) != 0 { Some(2) }
+    else { None }
+}
+
+fn write_gz_file(path: &str, data: &[u8]) -> Result<(), Error> {
+    let file = std::fs::File::create(path)
+        .map_err(|e| Error::new(format!("writeGridUni: can't create '{}': {}", path, e)))?;
+    let mut enc = GzEncoder::new(file, Compression::default());
+    enc.write_all(data)
+        .map_err(|e| Error::new(format!("writeGridUni: write failed: {}", e)))?;
+    enc.finish()
+        .map_err(|e| Error::new(format!("writeGridUni: finish failed: {}", e)))?;
+    Ok(())
+}
+
+fn read_gz_file(path: &str) -> Result<Vec<u8>, Error> {
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::new(format!("readGridUni: can't open '{}': {}", path, e)))?;
+    let mut gz = GzDecoder::new(file);
+    let mut buf = Vec::new();
+    gz.read_to_end(&mut buf)
+        .map_err(|e| Error::new(format!("readGridUni: can't read '{}': {}", path, e)))?;
+    Ok(buf)
+}
+
+fn check_uni_dims<T>(hx: i32, hy: i32, hz: i32, grid: &Grid<T>) -> Result<(), Error> {
+    if hx != grid.get_size_x() || hy != grid.get_size_y() || hz != grid.get_size_z() {
+        return Err(Error::new(format!("readGridUni: grid dim doesn't match: {} vs {}x{}x{}", hx, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
+    }
+    Ok(())
+}
+
+/// Upstream: template<class T> int writeGridUni(const string& name, Grid<T>* grid);
+pub fn write_grid_uni<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
+    let sx = grid.get_size_x();
+    let sy = grid.get_size_y();
+    let sz = grid.get_size_z();
+    let grid_type = grid.get_grid_type();
+    let element_type = match grid_element_type(grid_type) {
+        Some(e) => e,
+        None => return Err(Error::new(format!("writeGridUni: unknown element type {}", grid_type))),
+    };
+    let head = UniHeader::new(sx, sy, sz, grid_type, element_type, T::cell_size() as i32, 0, MuTime::new().time);
+    // info is left zero (buildInfoString is not ported)
+    let mut data = b"MNT3".to_vec();
+    data.extend_from_slice(&head.to_bytes());
+    let mut payload = Vec::new();
+    T::write_cells(grid.data(), &mut payload);
+    data.extend_from_slice(&payload);
+    write_gz_file(name, &data)
+}
+
+/// Upstream: template<class T> int readGridUni(const string& name, Grid<T>* grid);
+pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(), Error> {
+    let data = read_gz_file(name)?;
+    if data.len() < 4 {
+        return Err(Error::new("readGridUni: file too short for ID"));
+    }
+    let id: [u8; 4] = data[0..4].try_into().unwrap();
+    let mut pos = 4usize;
+    if id == *b"MNT3" || id == *b"M4T3" {
+        // current format
+        if data.len() < pos + size_of::<UniHeader>() {
+            return Err(Error::new("readGridUni: file too short for UniHeader"));
+        }
+        let h = UniHeader::from_bytes(&data[pos..pos + size_of::<UniHeader>()])?;
+        pos += size_of::<UniHeader>();
+        check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
+        if unify_grid_type(h.grid_type) != unify_grid_type(grid.get_grid_type()) {
+            return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
+        }
+        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+        let expected = (num as usize) * T::cell_size();
+        if data.len() < pos + expected {
+            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
+        }
+        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
+        *grid.data_mut() = cells;
+    } else if id == *b"MNT2" || id == *b"M4T2" {
+        // legacy v3
+        if data.len() < pos + size_of::<UniLegacyHeader3>() {
+            return Err(Error::new("readGridUni: file too short for UniLegacyHeader3"));
+        }
+        let h = UniLegacyHeader3::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader3>()])?;
+        pos += size_of::<UniLegacyHeader3>();
+        if id == *b"M4T2" {
+            // legacy v3 with frame index: skip the extra int32
+            if data.len() < pos + 4 {
+                return Err(Error::new("readGridUni: file too short for dimT"));
+            }
+            pos += 4;
+        }
+        check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
+        if unify_grid_type(h.grid_type) != unify_grid_type(grid.get_grid_type()) {
+            return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
+        }
+        if h.bytes_per_element as usize != T::cell_size() {
+            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
+        }
+        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+        let expected = (num as usize) * T::cell_size();
+        if data.len() < pos + expected {
+            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
+        }
+        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
+        *grid.data_mut() = cells;
+    } else if id == *b"DDF2" {
+        // legacy DDF2
+        if data.len() < pos + size_of::<UniLegacyHeader>() {
+            return Err(Error::new("readGridUni: file too short for UniLegacyHeader"));
+        }
+        let h = UniLegacyHeader::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader>()])?;
+        pos += size_of::<UniLegacyHeader>();
+        check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
+        if h.bytes_per_element as usize != T::cell_size() {
+            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
+        }
+        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+        let expected = (num as usize) * T::cell_size();
+        if data.len() < pos + expected {
+            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
+        }
+        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
+        *grid.data_mut() = cells;
+    } else if id == *b"MNT1" {
+        // legacy MNT1
+        if data.len() < pos + size_of::<UniLegacyHeader2>() {
+            return Err(Error::new("readGridUni: file too short for UniLegacyHeader2"));
+        }
+        let h = UniLegacyHeader2::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader2>()])?;
+        pos += size_of::<UniLegacyHeader2>();
+        check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
+        if h.bytes_per_element as usize != T::cell_size() {
+            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
+        }
+        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+        let expected = (num as usize) * T::cell_size();
+        if data.len() < pos + expected {
+            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
+        }
+        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
+        *grid.data_mut() = cells;
+    } else {
+        return Err(Error::new(format!("readGridUni: unknown header {:?}", String::from_utf8_lossy(&id))));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +407,80 @@ mod tests {
         assert_eq!(lines[1], "0,1,0 = 1");
         assert_eq!(lines[2], "1,0,0 = 0");
         assert_eq!(lines[3], "1,1,0 = 2");
+    }
+
+    fn write_gz_file(path: &str, data: &[u8]) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut enc = GzEncoder::new(file, Compression::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap();
+    }
+
+    #[test]
+    fn uni_int_roundtrip() {
+        let size = Vec3i::new(2, 3, 4);
+        let mut src = Grid::<i32>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as i32 * 3 - 7;
+        }
+        let path = temp_path("mantarust_uni_int.gz");
+        write_grid_uni(&path, &src).unwrap();
+        let mut dst = Grid::<i32>::new(size, true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn uni_real_roundtrip() {
+        let size = Vec3i::new(2, 3, 4);
+        let mut src = Grid::<Real>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = (idx as Real) * 0.5 - 3.0;
+        }
+        let path = temp_path("mantarust_uni_real.gz");
+        write_grid_uni(&path, &src).unwrap();
+        let mut dst = Grid::<Real>::new(size, true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn uni_vec3_roundtrip() {
+        let size = Vec3i::new(2, 3, 4);
+        let mut src = Grid::<Vec3>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = Vec3::new(idx as Real * 0.5, idx as Real * -1.5, idx as Real);
+        }
+        let path = temp_path("mantarust_uni_vec3.gz");
+        write_grid_uni(&path, &src).unwrap();
+        let mut dst = Grid::<Vec3>::new(size, true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn uni_legacy_mnt2_fixture() {
+        let size = Vec3i::new(2, 2, 1);
+        let src = Grid::<i32>::new(size, true);
+        let h = UniLegacyHeader3::new(2, 2, 1, GridType::TypeInt.as_i32(), 0, 4, [0u8; 256], 0);
+        let mut data = b"MNT2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        let mut payload = Vec::new();
+        GridPayload::write_cells(src.data(), &mut payload);
+        data.extend_from_slice(&payload);
+        let path = temp_path("mantarust_uni_mnt2.gz");
+        write_gz_file(&path, &data);
+        let mut dst = Grid::<i32>::new(size, true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn uni_truncated_err() {
+        let path = temp_path("mantarust_uni_trunc.gz");
+        write_gz_file(&path, b"MNT3");
+        let mut dst = Grid::<i32>::new(Vec3i::new(2, 2, 1), true);
+        assert!(read_grid_uni(&path, &mut dst).is_err());
     }
 
     #[test]
