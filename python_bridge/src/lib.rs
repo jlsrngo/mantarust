@@ -484,10 +484,7 @@ fn sample_density(g: &RealGrid, x: f32, y: f32, z: f32) -> f32 {
     y0 + (y1 - y0) * tz
 }
 
-#[pyfunction(name = "render_smoke_ppm")]
-fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
-    let dims = smoke.dims;
-    let grid = &smoke.density;
+fn raymarch_density(grid: &RealGrid, dims: Vec3i, width: u32, height: u32) -> Vec<u8> {
     let steps = 40u32;
     let step_len = dims.z as f32 / steps as f32;
     let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
@@ -526,6 +523,26 @@ fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+#[pyfunction(name = "render_smoke_ppm")]
+fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
+    raymarch_density(&smoke.density, smoke.dims, width, height)
+}
+
+#[pyfunction(name = "render_density_ppm")]
+fn render_density(grid: &RealGridPy, width: u32, height: u32) -> Vec<u8> {
+    raymarch_density(&grid.inner, grid.inner.get_size(), width, height)
+}
+
+#[pyfunction(name = "blend_density")]
+fn blend_density(a: &RealGridPy, b: &RealGridPy, alpha: f32) -> RealGridPy {
+    let mut out = RealGrid::new(a.inner.get_size(), a.inner.is_3d());
+    let t = alpha.clamp(0.0, 1.0);
+    for i in 0..a.inner.data().len() {
+        out.data_mut()[i] = a.inner.data()[i] * (1.0 - t) + b.inner.data()[i] * t;
+    }
+    RealGridPy { inner: out }
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -541,5 +558,7 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(uni_file_size, m)?)?;
     m.add_function(wrap_pyfunction!(centroid, m)?)?;
     m.add_function(wrap_pyfunction!(render_smoke, m)?)?;
+    m.add_function(wrap_pyfunction!(render_density, m)?)?;
+    m.add_function(wrap_pyfunction!(blend_density, m)?)?;
     Ok(())
 }
