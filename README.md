@@ -1,46 +1,112 @@
 # mantarust
 
-Rust port of [Mantaflow](https://github.com/thunil/mantaflow)
-(upstream `thunil/mantaflow` @ `494445143507296d16e467160c1889be657f8f74`, Apache-2.0).
+Library Rust untuk simulasi fluida yang berjalan tanpa antarmuka
+grafis (headless): solver grid 2D/3D dan 4D, sistem partikel, mesh,
+level set, efek-efek turunannya, dan pembacaan/penulisan semua file
+hasil simulasinya.
 
-Ported **incrementally, one small topic per commit**, following the
-upstream C++ file order in `source/` (adjusted only where a file depends
-on a later one — e.g. `util/vectorbase.h` is included by everything, so
-it goes first). The C++ reference clone lives outside this repo
-(`D:\\mantaflow-reference` on the dev machine) and is never committed here.
+## Isi repo
 
-## Roadmap (upstream order)
+### `src/` — library
 
-| # | Upstream C++ | Rust | Status |
-|---|--------------|------|--------|
-| 1 | `source/util/vectorbase.h/.cpp` | `src/vectorbase.rs` | ✅ |
-| 2 | `source/general.h/.cpp` | `src/general.rs` | ✅ |
-| 3 | `source/timing.h/.cpp` | `src/timing.rs` | ✅ |
-| 4 | `source/kernel.h/.cpp` | `src/kernel.rs` | ✅ |
-| 5 | `source/grid.h/.cpp` | `src/grid.rs` | partial (5a-5e; I/O + printGrid deferred) |
-| 6 | `source/commonkernels.h` | `src/commonkernels.rs` | ✅ |
-| 7 | `source/grid4d.h/.cpp` | `src/grid4d.rs` | ✅ (I/O deferred) |
-| 8 | `source/conjugategrad.h/.cpp` | `src/conjugategrad.rs` | ✅ (MG via trait, step 11) |
-| 9 | `source/fastmarch.h/.cpp` | `src/fastmarch.rs` | ✅ |
-| 10 | `source/levelset.h/.cpp` | `src/levelset.rs` | ✅ |
-| 11 | `source/multigrid.h/.cpp` | `src/multigrid.rs` | ✅ |
-| 12 | `source/fluidsolver.h/.cpp` | `src/fluidsolver.rs` | ✅ (create() deferred to pwrapper) |
-| 13 | `source/shapes.h/.cpp` | `src/shapes.rs` | ✅ (generateMesh/collideMesh at mesh step) |
-| 14 | `source/mesh.h/.cpp`, `edgecollapse.*` | `src/mesh.rs` | partial (core + meshSDF + edgecollapse + shape meshes) |
-| 15 | `source/particle.h/.cpp` | `src/particle.rs` | ✅ (save/load deferred to fileio) |
-| 16 | `turbulencepart.*`, `vortexpart.*`, `vortexsheet.*`, `movingobs.*`, `noisefield.*` | `src/*.rs` | ✅ |
-| 17 | `source/util/{integrator,interpol,interpolHigh,matrixbase,mcubes,quaternion,randomstream,rcmatrix,solvana,simpleimage,vector4d}.*` | `src/util/*.rs` | partial (`interpol`, `vector4d`, `mcubes`, `integrator`, `randomstream`, `matrixbase`, `quaternion`, `rcmatrix`, `simpleimage` done, pulled forward) |
-| 18 | `source/plugin/*` (19 files) | `src/plugin/*.rs` | ✅ |
-| 19 | `source/fileio/*`, `gui/*`, `nopython/*`, `preprocessor/*`, `pwrapper/*`, `python/*` | `src/fileio*.rs` (planned) | ⬜ terdokumentasi — lihat [docs/REMAINING.md](docs/REMAINING.md) |
+Satu file per topik. Berikut fungsinya, dikelompokkan:
 
-## Remaining work
+**Fondasi & matematika**
 
-Step 19 (file I/O, GUI, nopython, preprocessor, pwrapper, python) is
-planned but not yet ported. Per-file plans, stub decisions, and
-acceptance criteria are documented in [docs/REMAINING.md](docs/REMAINING.md).
-Current state at time of writing: steps 1–18 done, 204 tests passing.
+- `vectorbase` — vektor 3D (`Vec3`/`Vec3i`): dot, cross, norm, clamp.
+- `vector4d` — vektor 4D (`Vec4`/`Vec4i`).
+- `general` — error, helper skalar (clamp, safeDivide), waktu, level debug.
+- `kernel` — pola iterasi atas sel grid (rentang indeks 1D/2D/3D/4D).
+- `matrixbase`, `rcmatrix` — matriks umum dan matriks sparse.
+- `quaternion` — rotasi dengan quaternion.
+- `randomstream` — generator angka acak MT19937.
+- `integrator` — integrasi titik Euler, RK2, RK4.
+- `interpol` — interpolasi nilai pada grid/MACgrid.
+- `solvana` — penyelesai sistem overdetermined.
+- `timing` — pencatat waktu eksekusi simulasi.
 
-## License
+**Grid & solver**
 
-Apache-2.0, same as upstream — see `LICENSE` (upstream text).
-Original work: Mantaflow team (Tobias Pfaff, Nils Thuerey et al.).
+- `grid` — `Grid<Real/int/Vec3>`, MACGrid, FlagGrid dan operasi dasarnya.
+- `grid4d` — grid empat dimensi (x, y, z, t).
+- `fluidsolver` — pengelola simulasi: ukuran domain, `dx`, objek terdaftar.
+- `conjugategrad` — solver conjugate-gradient untuk persamaan Poisson.
+- `multigrid` — preconditioner multigrid untuk solver tekanan.
+- `pressure` — proyeksi tekanan agar kecepatan tak-termampatkan.
+- `fastmarch` — fast marching untuk signed distance function.
+- `levelset` — permukaan level set: reinit, gabung/kurang, mesh ke SDF.
+- `mcubes` — tabel marching cubes untuk membuat mesh dari isosurface.
+- `commonkernels` — kernel grid umum (boundary, clamp, dsb).
+
+**Partikel**
+
+- `particle` — sistem partikel dasar berikut channel datanya (Real/Vec3/int)
+  dan statusnya (spray, bubble, foam, tracer, terhapus/PDELETE).
+- `flip` — helper FLIP untuk partikel fluida.
+- `apic` — advokasi APIC (affine particle-in-cell).
+- `advection` — advokasi semi-Lagrange untuk grid.
+- `secondaryparticles` — partikel sekunder yang lahir dari permukaan.
+- `ptsplugins` — operasi/plugin tingkat titik partikel.
+- `turbulencepart` — partikel turbulensi.
+- `vortexpart` — partikel vortex.
+
+**Mesh & geometri**
+
+- `mesh` — kontainer mesh: node, segitiga, corner, channel, dan mesh-data.
+- `meshplugins` — operasi dan perbaikan mesh.
+- `edgecollapse` — penyederhanaan mesh dengan edge collapse.
+- `shapes` — bentuk geometri dasar (box, sphere, dsb).
+- `movingobs` — rintangan bergerak di dalam domain.
+
+**Efek**
+
+- `fire` — pembakaran bahan bakar, difusi, dan nyala api.
+- `waves` — simulasi gelombang air (persamaan gelombang).
+- `surfaceturbulence` — turbulensi pada permukaan fluida.
+- `fluidguiding` — fluid guiding berbasis gaussian blur dan ADMM.
+- `implicitdensityprojection` — proyeksi densitas implisit.
+- `kepsilon` — turbulensi k-epsilon.
+- `extforces` — gaya luar yang diterapkan ke fluida.
+- `initplugins` — inisialisasi awal: noise, bentuk, level set awal.
+- `noisefield` — wavelet noise.
+- `waveletturbulence` — turbulensi wavelet pada grid.
+- `vortexsheet` — vortex sheet untuk permukaan fluida tipis.
+- `vortexplugins` — plugin untuk vortex sheet dan pusaran.
+
+**Gambar & konversi array**
+
+- `simpleimage` — baca/tulis gambar PPM dan proyeksinya ke grid.
+- `numpyconvert` — menyalin antara array bertipe dan grid/pdata.
+- `tfplugins` — akses buffer data fitur sebagai slice.
+
+**File I/O**
+
+- `fileio` — header format Uni (grid/mesh/partikel), pembaca ukuran
+  file `.uni`, dan helper gzip.
+- `iogrids` — simpan/baca grid: Uni, Raw, Vol, Txt, Numpy (`.npy`/`.npz`),
+  termasuk Grid4d Uni/Raw dan baca per-slice.
+- `iomeshes` — simpan/baca mesh Obj/Bobj dan mesh-data Uni.
+- `ioparticles` — simpan/baca partikel dan particle-data Uni.
+- `fileio_vdb` — stub OpenVDB: selalu error, format ini tidak
+  didukung core library ini.
+
+### Lainnya
+
+- `docs/REMAINING.md` — catatan keputusan desain, batasan yang
+  disengaja (tanpa GUI dan tanpa binding Python di core), dan
+  status pengerjaan.
+- `Cargo.toml` — definisi paket; satu-satunya dependensi adalah
+  `flate2` untuk gzip.
+- `LICENSE` — lisensi Apache-2.0.
+
+## Build & test
+
+```bash
+cargo test
+```
+
+Membutuhkan Rust stable.
+
+## Lisensi
+
+Apache-2.0 — lihat [LICENSE](LICENSE).
