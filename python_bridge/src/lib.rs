@@ -1,0 +1,194 @@
+use mantarust::grid::cell_type::TYPE_FLUID;
+use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
+use mantarust::particle::{BasicParticleData, ParticleSystem};
+use mantarust::vectorbase::{Vec3, Vec3i};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+
+fn conv(r: Result<(), mantarust::general::Error>) -> PyResult<()> {
+    r.map_err(|e| PyErr::new::<PyRuntimeError, _>(e.to_string()))
+}
+
+fn to_vec3i(dims: (i32, i32, i32)) -> Vec3i {
+    Vec3i::new(dims.0, dims.1, dims.2)
+}
+
+fn in_bounds(size: Vec3i, i: i32, j: i32, k: i32) -> bool {
+    i >= 0 && j >= 0 && k >= 0 && i < size.x && j < size.y && k < size.z
+}
+
+#[pyclass(name = "RealGrid")]
+struct RealGridPy {
+    inner: RealGrid,
+}
+
+#[pymethods]
+impl RealGridPy {
+    #[new]
+    #[pyo3(signature = (dims, is_3d = true))]
+    fn new(dims: (i32, i32, i32), is_3d: bool) -> Self {
+        RealGridPy { inner: RealGrid::new(to_vec3i(dims), is_3d) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z)
+    }
+
+    fn set_const(&mut self, v: f32) {
+        self.inner.set_const(v);
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32) -> PyResult<f32> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok(*self.inner.get(i, j, k))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, v: f32) -> PyResult<()> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, v);
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+}
+
+#[pyclass(name = "FlagGrid")]
+struct FlagGridPy {
+    inner: FlagGrid,
+}
+
+#[pymethods]
+impl FlagGridPy {
+    #[new]
+    #[pyo3(signature = (dims, is_3d = true))]
+    fn new(dims: (i32, i32, i32), is_3d: bool) -> Self {
+        FlagGridPy { inner: FlagGrid::flag_new(to_vec3i(dims), is_3d) }
+    }
+
+    fn set_const_fluid(&mut self) {
+        self.inner.set_const(TYPE_FLUID);
+    }
+}
+
+#[pyclass(name = "VecGrid")]
+struct VecGridPy {
+    inner: VecGrid,
+}
+
+#[pymethods]
+impl VecGridPy {
+    #[new]
+    #[pyo3(signature = (dims, is_3d = true))]
+    fn new(dims: (i32, i32, i32), is_3d: bool) -> Self {
+        VecGridPy { inner: VecGrid::mac_new(to_vec3i(dims), is_3d) }
+    }
+
+    fn set_const(&mut self, v: (f32, f32, f32)) {
+        self.inner.set_const(Vec3::new(v.0, v.1, v.2));
+    }
+}
+
+#[pyclass(unsendable, name = "ParticleSystem")]
+struct ParticleSystemPy {
+    inner: ParticleSystem<BasicParticleData>,
+}
+
+#[pymethods]
+impl ParticleSystemPy {
+    #[new]
+    fn new() -> Self {
+        ParticleSystemPy { inner: ParticleSystem::<BasicParticleData>::basic_new() }
+    }
+
+    fn add_particle(&mut self, pos: (f32, f32, f32)) {
+        self.inner.add_particle(Vec3::new(pos.0, pos.1, pos.2));
+    }
+
+    fn positions(&self) -> Vec<(f32, f32, f32)> {
+        self.inner.data.iter().map(|p| (p.pos.x, p.pos.y, p.pos.z)).collect()
+    }
+
+    fn advect_in_grid(&mut self, flags: &FlagGridPy, vel: &VecGridPy, dt: f32) -> PyResult<()> {
+        conv(self.inner.advect_in_grid(&flags.inner, &vel.inner, 0, false, true, false, None, 0, dt))
+    }
+}
+
+#[pyfunction(name = "advect_semi_lagrange")]
+fn advect_density(flags: &FlagGridPy, vel: &VecGridPy, grid: &mut RealGridPy, dt: f32) -> PyResult<()> {
+    conv(mantarust::advection::advect_semi_lagrange(&flags.inner, &vel.inner, &mut grid.inner, 1, 1.0, 1, 2, 1, dt))
+}
+
+#[pyfunction(name = "write_grid_uni")]
+fn write_uni(path: String, grid: &RealGridPy) -> PyResult<()> {
+    conv(mantarust::iogrids::write_grid_uni(&path, &grid.inner))
+}
+
+#[pyfunction(name = "write_grid_numpy")]
+fn write_numpy(path: String, grid: &RealGridPy) -> PyResult<()> {
+    conv(mantarust::iogrids::write_grid_numpy(&path, &grid.inner))
+}
+
+#[pyfunction(name = "write_particles_uni")]
+fn write_parts(path: String, parts: &ParticleSystemPy, dims: (i32, i32, i32)) -> PyResult<()> {
+    conv(mantarust::ioparticles::write_particles_uni(&path, &parts.inner, to_vec3i(dims)))
+}
+
+#[pyfunction(name = "get_uni_file_size")]
+fn uni_file_size(path: String) -> PyResult<(i32, i32, i32, i32, String)> {
+    let mut x = -1;
+    let mut y = -1;
+    let mut z = -1;
+    let mut t: Option<i32> = Some(-1);
+    let mut info: Option<String> = Some("<file not found>".to_string());
+    mantarust::fileio::get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t, &mut info)
+        .map_err(|e| PyErr::new::<PyRuntimeError, _>(e.to_string()))?;
+    Ok((x, y, z, t.unwrap_or(-1), info.unwrap_or_default()))
+}
+
+#[pyfunction(name = "grid_centroid")]
+fn centroid(grid: &RealGridPy) -> (f64, f64, f64, f64) {
+    let size = grid.inner.get_size();
+    let mut mass = 0.0f64;
+    let mut cx = 0.0f64;
+    let mut cy = 0.0f64;
+    let mut cz = 0.0f64;
+    for k in 0..size.z {
+        for j in 0..size.y {
+            for i in 0..size.x {
+                let v = *grid.inner.get(i, j, k) as f64;
+                mass += v;
+                cx += v * i as f64;
+                cy += v * j as f64;
+                cz += v * k as f64;
+            }
+        }
+    }
+    if mass > 0.0 {
+        (mass, cx / mass, cy / mass, cz / mass)
+    } else {
+        (mass, 0.0, 0.0, 0.0)
+    }
+}
+
+#[pymodule]
+fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<RealGridPy>()?;
+    m.add_class::<FlagGridPy>()?;
+    m.add_class::<VecGridPy>()?;
+    m.add_class::<ParticleSystemPy>()?;
+    m.add_function(wrap_pyfunction!(advect_density, m)?)?;
+    m.add_function(wrap_pyfunction!(write_uni, m)?)?;
+    m.add_function(wrap_pyfunction!(write_numpy, m)?)?;
+    m.add_function(wrap_pyfunction!(write_parts, m)?)?;
+    m.add_function(wrap_pyfunction!(uni_file_size, m)?)?;
+    m.add_function(wrap_pyfunction!(centroid, m)?)?;
+    Ok(())
+}
