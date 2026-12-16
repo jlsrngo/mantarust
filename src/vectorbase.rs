@@ -132,9 +132,9 @@ pub fn norm(v: Vec3) -> Real { let l = norm_square(v); if l <= VECTOR_EPSILON*VE
 /// Upstream scalar compat norm(Real).
 pub fn norm_scalar(v: Real) -> Real { v.abs() }
 /// Upstream getNormalized.
-pub fn get_normalized(v: Vec3) -> Vec3 { let l = norm_square(v); if (l-1.0).abs() < VECTOR_EPSILON*VECTOR_EPSILON { v } else if l > VECTOR_EPSILON*VECTOR_EPSILON { v * (1.0/l.sqrt()) } else { Vec3::ZERO } }
+pub fn get_normalized(v: Vec3) -> Vec3 { let l = norm_square(v); if (l-1.0).abs() < VECTOR_EPSILON*VECTOR_EPSILON { v } else if l > VECTOR_EPSILON*VECTOR_EPSILON { v * ((1.0f64 / (l as f64).sqrt()) as Real) } else { Vec3::ZERO } }
 /// Upstream normalize: returns the norm, modifies v in place.
-pub fn normalize(v: &mut Vec3) -> Real { let l = norm_square(*v); if (l-1.0).abs() < VECTOR_EPSILON*VECTOR_EPSILON { 1.0 } else if l > VECTOR_EPSILON*VECTOR_EPSILON { let n = l.sqrt(); *v = *v * (1.0/n); n } else { *v = Vec3::ZERO; 0.0 } }
+pub fn normalize(v: &mut Vec3) -> Real { let l = norm_square(*v); if (l-1.0).abs() < VECTOR_EPSILON*VECTOR_EPSILON { 1.0 } else if l > VECTOR_EPSILON*VECTOR_EPSILON { let n = l.sqrt(); *v = *v * ((1.0f64 / n as f64) as Real); n } else { *v = Vec3::ZERO; 0.0 } }
 /// Upstream getOrthogonalVector.
 pub fn get_orthogonal_vector(v: Vec3) -> Vec3 { let mut max_index = if v.x.abs() > v.y.abs() { 0usize } else { 1usize }; if v[max_index].abs() <= v.z.abs() { max_index = 2; } let mut o = Vec3::ZERO; o[(max_index+1)%3] = 1.0; let mut c = cross(v, o); normalize(&mut c); c }
 /// Upstream vecToAngle.

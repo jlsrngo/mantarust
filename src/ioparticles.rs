@@ -36,15 +36,60 @@ fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_gz_bytes(path: &str, what: &str) -> Result<Vec<u8>, Error> {
+/// Read a gzip file's available decompressed prefix plus a clean-EOF
+/// flag (upstream gzreads into caller buffers; gzclose then reports
+/// stream errors). A missing file is Err (upstream: gzopen null).
+fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     let file = std::fs::File::open(path)
         .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
     let mut gz = GzDecoder::new(file);
     let mut buf = Vec::new();
-    gz.read_to_end(&mut buf)
-        .map_err(|e| Error::new(format!("{}: can't read '{}': {}", what, path, e)))?;
-    Ok(buf)
+    let stream_ok = gz.read_to_end(&mut buf).is_ok();
+    Ok((buf, stream_ok))
 }
+
+/// Overlay a possibly-short payload prefix onto current pdata bytes,
+/// mirroring upstream gzread directly into the destination buffer.
+fn overlay_pdata<T: PdataCell>(data: &mut Vec<T>, payload: &[u8]) {
+    let total = data.len() * T::DISK_BYTES_PER_ELEMENT;
+    let n = payload.len().min(total);
+    if n == 0 {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(total);
+    T::write_cells(data, &mut bytes);
+    bytes[..n].copy_from_slice(&payload[..n]);
+    *data = T::read_cells(&bytes, data.len());
+}
+
+/// Overlay a possibly-short particle payload prefix byte-wise onto the
+/// current 16-byte records (pos xyz + flag), mirroring upstream gzread
+/// straight into the resized particle array.
+fn overlay_particles(parts: &mut Vec<BasicParticleData>, payload: &[u8]) {
+    let total = parts.len() * PART_SYS_SIZE;
+    let n = payload.len().min(total);
+    if n == 0 {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(total);
+    for p in parts.iter() {
+        bytes.extend_from_slice(&p.pos.x.to_ne_bytes());
+        bytes.extend_from_slice(&p.pos.y.to_ne_bytes());
+        bytes.extend_from_slice(&p.pos.z.to_ne_bytes());
+        bytes.extend_from_slice(&p.flag.to_ne_bytes());
+    }
+    bytes[..n].copy_from_slice(&payload[..n]);
+    for (i, p) in parts.iter_mut().enumerate() {
+        let o = i * PART_SYS_SIZE;
+        let x = Real::from_ne_bytes(bytes[o..o + 4].try_into().unwrap());
+        let y = Real::from_ne_bytes(bytes[o + 4..o + 8].try_into().unwrap());
+        let z = Real::from_ne_bytes(bytes[o + 8..o + 12].try_into().unwrap());
+        let flag = i32::from_ne_bytes(bytes[o + 12..o + 16].try_into().unwrap());
+        p.pos = Vec3::new(x, y, z);
+        p.flag = flag;
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Particles (PB02)
@@ -67,47 +112,44 @@ pub fn write_particles_uni(name: &str, parts: &ParticleSystem<BasicParticleData>
 
 /// Upstream: int readParticlesUni(const std::string& name, BasicParticleSystem* parts);
 /// Positions are rescaled from the header grid size to gs_new
-/// (upstream transformPositions). PB01 yields the upstream error.
+/// (upstream transformPositions, only after a complete payload read).
+/// PB01 yields the upstream error; any other unknown ID is a silent
+/// no-op success upstream. The payload gzread is unchecked into the
+/// resized array and only then asserted, so a short stream leaves the
+/// resized, partially filled array behind before Err.
 pub fn read_particles_uni(name: &str, parts: &mut ParticleSystem<BasicParticleData>, gs_new: Vec3i) -> Result<(), Error> {
-    let data = read_gz_bytes(name, "readParticlesUni")?;
-    if data.len() < 4 {
-        return Err(Error::new("readParticlesUni: file too short for ID"));
+    let (data, stream_ok) = read_gz_available(name, "readParticlesUni")?;
+    if data.len() >= 4 {
+        if data[0..4] == *b"PB01" {
+            return Err(Error::new("readParticlesUni: particle uni file format v01 not supported anymore"));
+        }
+        if data[0..4] == *b"PB02" {
+            let n = size_of::<UniPartHeader>();
+            if data.len() < 4 + n {
+                return Err(Error::new("readParticlesUni: file too short for UniPartHeader"));
+            }
+            let h = UniPartHeader::from_bytes(&data[4..4 + n])?;
+            if h.bytes_per_element as usize != PART_SYS_SIZE || h.element_type != 0 {
+                return Err(Error::new(format!("readParticlesUni: particle type doesn't match: {} bytes, elementType {}", h.bytes_per_element, h.element_type)));
+            }
+            if h.dim < 0 {
+                return Err(Error::new("readParticlesUni: negative particle count"));
+            }
+            parts.resize_all(h.dim as i64);
+            let pos = 4 + n;
+            let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+            overlay_particles(&mut parts.data, avail);
+            let expected = h.dim as usize * PART_SYS_SIZE;
+            if avail.len() < expected {
+                return Err(Error::new(format!("readParticlesUni: stream length does not match, {} vs {}", expected, avail.len())));
+            }
+            parts.transform_positions(Vec3i::new(h.dim_x, h.dim_y, h.dim_z), gs_new);
+        }
+        // unknown ID: fall through to success (upstream)
     }
-    let id: [u8; 4] = data[0..4].try_into().unwrap();
-    if id == *b"PB01" {
-        return Err(Error::new("readParticlesUni: particle uni file format v01 not supported anymore"));
+    if !stream_ok {
+        return Err(Error::new("readParticlesUni: stream length does not match (gzclose failed)"));
     }
-    if id != *b"PB02" {
-        return Err(Error::new(format!("readParticlesUni: unknown header {:?}", String::from_utf8_lossy(&id))));
-    }
-    let n = size_of::<UniPartHeader>();
-    if data.len() < 4 + n {
-        return Err(Error::new("readParticlesUni: file too short for UniPartHeader"));
-    }
-    let h = UniPartHeader::from_bytes(&data[4..4 + n])?;
-    if h.bytes_per_element as usize != PART_SYS_SIZE || h.element_type != 0 {
-        return Err(Error::new(format!("readParticlesUni: particle type doesn't match: {} bytes, elementType {}", h.bytes_per_element, h.element_type)));
-    }
-    if h.dim < 0 {
-        return Err(Error::new("readParticlesUni: negative particle count"));
-    }
-    let num = h.dim as usize;
-    let expected = num * PART_SYS_SIZE;
-    let pos = 4 + n;
-    if data.len() < pos + expected {
-        return Err(Error::new(format!("readParticlesUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-    }
-    parts.resize_all(h.dim as i64);
-    for i in 0..num {
-        let o = pos + i * PART_SYS_SIZE;
-        let x = Real::from_ne_bytes(data[o..o + 4].try_into().unwrap());
-        let y = Real::from_ne_bytes(data[o + 4..o + 8].try_into().unwrap());
-        let z = Real::from_ne_bytes(data[o + 8..o + 12].try_into().unwrap());
-        let flag = i32::from_ne_bytes(data[o + 12..o + 16].try_into().unwrap());
-        parts.data[i].pos = Vec3::new(x, y, z);
-        parts.data[i].flag = flag;
-    }
-    parts.transform_positions(Vec3i::new(h.dim_x, h.dim_y, h.dim_z), gs_new);
     Ok(())
 }
 
@@ -208,36 +250,39 @@ pub fn write_pdata_uni<T: PdataCell>(name: &str, pdata: &ParticleDataImpl<T>, gs
 }
 
 /// Upstream: template <class T> int readPdataUni(const std::string& name, ParticleDataImpl<T>* pdata);
+/// Upstream resizes first, then asserts type, then gzreads and asserts
+/// the count: a wrong-type file leaves the resized data behind, a short
+/// payload partially fills it, and a non-PD01 ID is a silent no-op
+/// success (only the PD01 branch below runs).
 pub fn read_pdata_uni<T: PdataCell>(name: &str, pdata: &mut ParticleDataImpl<T>) -> Result<(), Error> {
-    let data = read_gz_bytes(name, "readPdataUni")?;
-    if data.len() < 4 {
-        return Err(Error::new("readPdataUni: file too short for ID"));
+    let (data, stream_ok) = read_gz_available(name, "readPdataUni")?;
+    if data.len() >= 4 && data[0..4] == *b"PD01" {
+        let n = size_of::<UniPartHeader>();
+        if data.len() < 4 + n {
+            return Err(Error::new("readPdataUni: file too short for UniPartHeader"));
+        }
+        let h = UniPartHeader::from_bytes(&data[4..4 + n])?;
+        if h.dim < 0 {
+            return Err(Error::new("readPdataUni: negative pdata size"));
+        }
+        pdata.data.resize(h.dim as usize, T::default());
+        if h.element_type != 1 {
+            return Err(Error::new(format!("readPdataUni: pdata type doesn't match: elementType {} vs 1", h.element_type)));
+        }
+        if h.bytes_per_element as usize != T::DISK_BYTES_PER_ELEMENT {
+            return Err(Error::new(format!("readPdataUni: pdata element size doesn't match: {} vs {}", h.bytes_per_element, T::DISK_BYTES_PER_ELEMENT)));
+        }
+        let pos = 4 + n;
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_pdata(&mut pdata.data, avail);
+        let expected = h.dim as usize * T::DISK_BYTES_PER_ELEMENT;
+        if avail.len() < expected {
+            return Err(Error::new(format!("readPdataUni: stream length does not match, {} vs {}", expected, avail.len())));
+        }
     }
-    let id: [u8; 4] = data[0..4].try_into().unwrap();
-    if id != *b"PD01" {
-        return Err(Error::new(format!("readPdataUni: unknown header {:?}", String::from_utf8_lossy(&id))));
+    if !stream_ok {
+        return Err(Error::new("readPdataUni: stream length does not match (gzclose failed)"));
     }
-    let n = size_of::<UniPartHeader>();
-    if data.len() < 4 + n {
-        return Err(Error::new("readPdataUni: file too short for UniPartHeader"));
-    }
-    let h = UniPartHeader::from_bytes(&data[4..4 + n])?;
-    if h.element_type != 1 {
-        return Err(Error::new(format!("readPdataUni: pdata type doesn't match: elementType {} vs 1", h.element_type)));
-    }
-    if h.bytes_per_element as usize != T::DISK_BYTES_PER_ELEMENT {
-        return Err(Error::new(format!("readPdataUni: pdata element size doesn't match: {} vs {}", h.bytes_per_element, T::DISK_BYTES_PER_ELEMENT)));
-    }
-    if h.dim < 0 {
-        return Err(Error::new("readPdataUni: negative pdata size"));
-    }
-    let num = h.dim as usize;
-    let expected = num * T::DISK_BYTES_PER_ELEMENT;
-    let pos = 4 + n;
-    if data.len() < pos + expected {
-        return Err(Error::new(format!("readPdataUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-    }
-    pdata.data = T::read_cells(&data[pos..pos + expected], num);
     Ok(())
 }
 #[cfg(test)]

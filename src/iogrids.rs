@@ -10,8 +10,8 @@ use crate::general::{Error, MuTime};
 use crate::grid::{Grid, GridType};
 use crate::grid4d::Grid4d;
 use crate::vector4d::Vec4;
-use crate::vectorbase::{Real, Vec3, Vec3i};
-use crate::fileio::{format_f32_g, get_uni_file_size, UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
+use crate::vectorbase::{Real, Vec3};
+use crate::fileio::{get_uni_file_size, UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -107,6 +107,39 @@ impl GridPayload for Vec4 {
     }
 }
 
+/// Read a gzip file's available decompressed prefix, mirroring upstream
+/// gzread into a caller buffer: a truncated/corrupt stream yields the
+/// bytes produced so far plus stream_ok=false (upstream gzclose then
+/// fails). A missing file is Err (upstream: gzopen null -> errMsg).
+fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
+    let mut gz = GzDecoder::new(file);
+    let mut buf = Vec::new();
+    let stream_ok = gz.read_to_end(&mut buf).is_ok();
+    Ok((buf, stream_ok))
+}
+
+/// Overlay a possibly-short payload prefix onto current cell bytes,
+/// mirroring upstream gzread directly into the destination buffer
+/// (a partial final cell mixes old and new bytes).
+fn overlay_cells<T: GridPayload>(cur: &[T], payload: &[u8]) -> Vec<T> {
+    let total = cur.len() * T::cell_size();
+    let n = payload.len().min(total);
+    let mut bytes = Vec::with_capacity(total);
+    T::write_cells(cur, &mut bytes);
+    if n > 0 {
+        bytes[..n].copy_from_slice(&payload[..n]);
+    }
+    T::read_cells(&bytes, cur.len())
+}
+
+fn overlay_grid<T: GridPayload>(grid: &mut Grid<T>, payload: &[u8]) {
+    let cells = overlay_cells(grid.data(), payload);
+    *grid.data_mut() = cells;
+}
+
+
 /// Upstream: template<class T> int writeGridRaw(const string& name, Grid<T>* grid);
 pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
     let num = grid.data().len();
@@ -123,20 +156,17 @@ pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), 
 }
 
 /// Upstream: template<class T> int readGridRaw(const string& name, Grid<T>* grid);
+/// Upstream gzreads straight into the grid buffer and only then asserts
+/// the byte count, so a short file partially fills the grid before Err.
 pub fn read_grid_raw<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(), Error> {
-    let file = std::fs::File::open(name)
-        .map_err(|e| Error::new(format!("readGridRaw: can't open '{}': {}", name, e)))?;
-    let mut gz = flate2::read::GzDecoder::new(file);
-    let mut buf = Vec::new();
-    gz.read_to_end(&mut buf)
-        .map_err(|e| Error::new(format!("readGridRaw: can't read '{}': {}", name, e)))?;
+    let (buf, stream_ok) = read_gz_available(name, "readGridRaw")?;
     let num = grid.data().len();
     let expected = num * T::cell_size();
-    if buf.len() < expected {
-        return Err(Error::new(format!("readGridRaw: file too short: {} bytes, expected {}", buf.len(), expected)));
+    let available = buf.len().min(expected);
+    overlay_grid(grid, &buf[..available]);
+    if available < expected || !stream_ok {
+        return Err(Error::new(format!("readGridRaw: stream length does not match, {} vs {}", expected, available)));
     }
-    let cells = T::read_cells(&buf[..expected], num);
-    *grid.data_mut() = cells;
     Ok(())
 }
 
@@ -144,46 +174,18 @@ pub fn read_grid_raw<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
 // Txt (writeGridTxt only; upstream has no readGridTxt)
 // ---------------------------------------------------------------------------
 
-/// Value formatting contract for the text format: "i,j,k = v".
-pub trait GridTxtVal: Sized {
-    fn format_value(v: &Self) -> String;
-}
-
-impl GridTxtVal for i32 {
-    fn format_value(v: &Self) -> String { v.to_string() }
-}
-
-impl GridTxtVal for Real {
-    fn format_value(v: &Self) -> String { format_f32_g(*v) }
-}
-
-impl GridTxtVal for Vec3 {
-    // upstream streams Vec3 via operator<< -> toString() ([%+4.6f,...])
-    fn format_value(v: &Self) -> String { format!("{}", v) }
-}
-
 /// Upstream: template<class T> int writeGridTxt(const string& name, Grid<T>* grid);
-pub fn write_grid_txt<T: GridTxtVal>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
-    let sx = grid.get_size_x();
-    let sy = grid.get_size_y();
-    let sz = grid.get_size_z();
+/// Upstream bug preserved: the open check lacks braces, so the
+/// following return 0 runs unconditionally — the file is created
+/// (truncated), nothing is ever written, and failure (0) is returned.
+/// A failed open throws upstream (errMsg) and maps to Err here too.
+pub fn write_grid_txt<T>(name: &str, _grid: &Grid<T>) -> Result<(), Error> {
     let file = std::fs::File::create(name)
-        .map_err(|e| Error::new(format!("writeGridTxt: can't create '{}': {}", name, e)))?;
-    let mut ofs = std::io::BufWriter::new(file);
-    // upstream FOR_IJK: k outer, then j, then i (i fastest)
-    for k in 0..sz {
-        for j in 0..sy {
-            for i in 0..sx {
-                let v = grid.get(i, j, k);
-                writeln!(ofs, "{} = {}", Vec3i::new(i, j, k), T::format_value(v))
-                    .map_err(|e| Error::new(format!("writeGridTxt: write failed: {}", e)))?;
-            }
-        }
-    }
-    ofs.flush()
-        .map_err(|e| Error::new(format!("writeGridTxt: flush failed: {}", e)))?;
-    Ok(())
+        .map_err(|e| Error::new(format!("writeGridTxt: can't open file '{}': {}", name, e)))?;
+    drop(file);
+    Err(Error::new("writeGridTxt: upstream returns 0 without writing (missing-braces bug preserved)"))
 }
+
 /// Upstream: int writeGridsTxt(...) — not supported.
 pub fn write_grids_txt(_name: &str) -> Result<(), Error> {
     Err(Error::new("writeGridsTxt: writing multiple grids to one .txt file not supported yet"))
@@ -223,16 +225,6 @@ fn write_gz_file(path: &str, data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_gz_file(path: &str) -> Result<Vec<u8>, Error> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| Error::new(format!("readGridUni: can't open '{}': {}", path, e)))?;
-    let mut gz = GzDecoder::new(file);
-    let mut buf = Vec::new();
-    gz.read_to_end(&mut buf)
-        .map_err(|e| Error::new(format!("readGridUni: can't read '{}': {}", path, e)))?;
-    Ok(buf)
-}
-
 fn check_uni_dims<T>(hx: i32, hy: i32, hz: i32, grid: &Grid<T>) -> Result<(), Error> {
     if hx != grid.get_size_x() || hy != grid.get_size_y() || hz != grid.get_size_z() {
         return Err(Error::new(format!("readGridUni: grid dim doesn't match: {} vs {}x{}x{}", hx, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
@@ -261,15 +253,18 @@ pub fn write_grid_uni<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), 
 }
 
 /// Upstream: template<class T> int readGridUni(const string& name, Grid<T>* grid);
+/// Payload bytes are gzread straight into the grid (float build) with
+/// no byte-count assert afterwards: a short payload partially fills the
+/// grid and still returns success (gzclose result). Only MNT3/MNT2/
+/// DDF2/MNT1 are handled upstream; M4T3/M4T2 are unknown headers here.
 pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(), Error> {
-    let data = read_gz_file(name)?;
+    let (data, stream_ok) = read_gz_available(name, "readGridUni")?;
     if data.len() < 4 {
-        return Err(Error::new("readGridUni: file too short for ID"));
+        return Err(Error::new("readGridUni: Unknown header ''"));
     }
     let id: [u8; 4] = data[0..4].try_into().unwrap();
     let mut pos = 4usize;
-    if id == *b"MNT3" || id == *b"M4T3" {
-        // current format
+    if id == *b"MNT3" {
         if data.len() < pos + size_of::<UniHeader>() {
             return Err(Error::new("readGridUni: file too short for UniHeader"));
         }
@@ -279,30 +274,17 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         if unify_grid_type(h.grid_type) != unify_grid_type(grid.get_grid_type()) {
             return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
         }
-                if h.bytes_per_element as usize != T::cell_size() {
+        if h.bytes_per_element as usize != T::cell_size() {
             return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
         }
-        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
-        let expected = (num as usize) * T::cell_size();
-        if data.len() < pos + expected {
-            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-        }
-        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
-        *grid.data_mut() = cells;
-    } else if id == *b"MNT2" || id == *b"M4T2" {
-        // legacy v3
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_grid(grid, avail);
+    } else if id == *b"MNT2" {
         if data.len() < pos + size_of::<UniLegacyHeader3>() {
             return Err(Error::new("readGridUni: file too short for UniLegacyHeader3"));
         }
         let h = UniLegacyHeader3::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader3>()])?;
         pos += size_of::<UniLegacyHeader3>();
-        if id == *b"M4T2" {
-            // legacy v3 with frame index: skip the extra int32
-            if data.len() < pos + 4 {
-                return Err(Error::new("readGridUni: file too short for dimT"));
-            }
-            pos += 4;
-        }
         check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
         if unify_grid_type(h.grid_type) != unify_grid_type(grid.get_grid_type()) {
             return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
@@ -310,15 +292,9 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         if h.bytes_per_element as usize != T::cell_size() {
             return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
         }
-        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
-        let expected = (num as usize) * T::cell_size();
-        if data.len() < pos + expected {
-            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-        }
-        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
-        *grid.data_mut() = cells;
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_grid(grid, avail);
     } else if id == *b"DDF2" {
-        // legacy DDF2: header, then one flag byte per element, then data
         if data.len() < pos + size_of::<UniLegacyHeader>() {
             return Err(Error::new("readGridUni: file too short for UniLegacyHeader"));
         }
@@ -333,15 +309,10 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
             return Err(Error::new("readGridUni: negative grid dim"));
         }
         // upstream: gzseek(gzf, numEl, SEEK_CUR) skips the flag bytes
-        pos += num as usize;
-        let expected = (num as usize) * T::cell_size();
-        if data.len() < pos + expected {
-            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-        }
-        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
-        *grid.data_mut() = cells;
+        pos = pos.saturating_add(num as usize);
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_grid(grid, avail);
     } else if id == *b"MNT1" {
-        // legacy MNT1
         if data.len() < pos + size_of::<UniLegacyHeader2>() {
             return Err(Error::new("readGridUni: file too short for UniLegacyHeader2"));
         }
@@ -354,15 +325,13 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         if h.bytes_per_element as usize != T::cell_size() {
             return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
         }
-        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
-        let expected = (num as usize) * T::cell_size();
-        if data.len() < pos + expected {
-            return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-        }
-        let cells = T::read_cells(&data[pos..pos + expected], num as usize);
-        *grid.data_mut() = cells;
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_grid(grid, avail);
     } else {
-        return Err(Error::new(format!("readGridUni: unknown header {:?}", String::from_utf8_lossy(&id))));
+        return Err(Error::new(format!("readGridUni: Unknown header {:?}", String::from_utf8_lossy(&id))));
+    }
+    if !stream_ok {
+        return Err(Error::new("readGridUni: stream length does not match (gzclose failed)"));
     }
     Ok(())
 }
@@ -453,12 +422,11 @@ pub fn write_grid_vol(name: &str, grid: &Grid<Real>) -> Result<(), Error> {
 }
 
 /// Upstream: template<> int readGridVol<Real>(const string& name, Grid<Real>* grid);
+/// Upstream freads into the grid then asserts the count, so a short
+/// file partially fills the grid before Err (a dims mismatch throws
+/// before any read and leaves the grid untouched).
 pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
-    let mut data = Vec::new();
-    let mut file = std::fs::File::open(name)
-        .map_err(|e| Error::new(format!("readGridVol: can't open '{}': {}", name, e)))?;
-    file.read_to_end(&mut data)
-        .map_err(|e| Error::new(format!("readGridVol: can't read '{}': {}", name, e)))?;
+    let data = read_file_bytes(name, "readGridVol")?;
     if data.len() < size_of::<VolHeader>() {
         return Err(Error::new("readGridVol: file too short for volHeader"));
     }
@@ -466,17 +434,13 @@ pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
     if h.dim_x != grid.get_size_x() || h.dim_y != grid.get_size_y() || h.dim_z != grid.get_size_z() {
         return Err(Error::new(format!("readGridVol: grid dim doesn't match: {} vs {}x{}x{}", h.dim_x, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
     }
-    let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
-    let expected = (num as usize) * size_of::<Real>();
-    if data.len() < size_of::<VolHeader>() + expected {
-        return Err(Error::new(format!("readGridVol: file too short: {} bytes, expected {}", data.len() - size_of::<VolHeader>(), expected)));
+    let num = grid.data().len();
+    let expected = num * size_of::<Real>();
+    let payload = &data[size_of::<VolHeader>()..];
+    overlay_grid(grid, payload);
+    if payload.len() < expected {
+        return Err(Error::new(format!("readGridVol: stream length does not match, {} vs {}", expected, payload.len())));
     }
-    let mut cells = Vec::with_capacity(num as usize);
-    for i in 0..num as usize {
-        let o = size_of::<VolHeader>() + i * size_of::<Real>();
-        cells.push(Real::from_ne_bytes(data[o..o + 4].try_into().unwrap()));
-    }
-    *grid.data_mut() = cells;
     Ok(())
 }
 
@@ -495,16 +459,6 @@ fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_gz_bytes(path: &str, what: &str) -> Result<Vec<u8>, Error> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
-    let mut gz = GzDecoder::new(file);
-    let mut buf = Vec::new();
-    gz.read_to_end(&mut buf)
-        .map_err(|e| Error::new(format!("{}: can't read '{}': {}", what, path, e)))?;
-    Ok(buf)
-}
-
 /// Upstream: template<class T> int writeGrid4dRaw(const string& name, Grid4d<T>* grid);
 pub fn write_grid4d_raw<T: GridPayload>(name: &str, grid: &Grid4d<T>) -> Result<(), Error> {
     let mut payload = Vec::with_capacity(grid.data().len() * T::cell_size());
@@ -513,15 +467,18 @@ pub fn write_grid4d_raw<T: GridPayload>(name: &str, grid: &Grid4d<T>) -> Result<
 }
 
 /// Upstream: template<class T> int readGrid4dRaw(const string& name, Grid4d<T>* grid);
+/// Upstream gzreads into the grid then asserts the byte count, so a
+/// short file partially fills the grid before Err.
 pub fn read_grid4d_raw<T: GridPayload>(name: &str, grid: &mut Grid4d<T>) -> Result<(), Error> {
-    let buf = read_gz_bytes(name, "readGrid4dRaw")?;
+    let (buf, stream_ok) = read_gz_available(name, "readGrid4dRaw")?;
     let num = grid.data().len();
     let expected = num * T::cell_size();
-    if buf.len() < expected {
-        return Err(Error::new(format!("readGrid4dRaw: file too short: {} bytes, expected {}", buf.len(), expected)));
-    }
-    let cells = T::read_cells(&buf[..expected], num);
+    let available = buf.len().min(expected);
+    let cells = overlay_cells(grid.data(), &buf[..available]);
     *grid.data_mut() = cells;
+    if available < expected || !stream_ok {
+        return Err(Error::new(format!("readGrid4dRaw: stream length does not match, {} vs {}", expected, available)));
+    }
     Ok(())
 }
 
@@ -613,8 +570,18 @@ pub fn write_grid4d_uni<T: GridPayload>(name: &str, grid: &Grid4d<T>) -> Result<
 }
 
 /// Upstream: template <class T> int readGrid4dUni(...) with readTslice < 0 (full read).
+/// Per-slice gzreads are unchecked upstream: a short stream partially
+/// fills the grid and still returns success (gzclose result). An
+/// unknown header ID is likewise a silent success (debMsg only).
 pub fn read_grid4d_uni<T: GridPayload>(name: &str, grid: &mut Grid4d<T>) -> Result<(), Error> {
-    let data = read_gz_bytes(name, "readGrid4dUni")?;
+    let (data, stream_ok) = read_gz_available(name, "readGrid4dUni")?;
+    if data.len() < 4 || (data[0..4] != *b"M4T3" && data[0..4] != *b"M4T2") {
+        return if stream_ok {
+            Ok(())
+        } else {
+            Err(Error::new("readGrid4dUni: stream length does not match (gzclose failed)"))
+        };
+    }
     let info = parse_uni4d_header(&data)?;
     if info.dim_x != grid.get_size_x() || info.dim_y != grid.get_size_y() || info.dim_z != grid.get_size_z() {
         return Err(Error::new(format!("readGrid4dUni: grid dim doesn't match: {}x{}x{} vs {}x{}x{}", info.dim_x, info.dim_y, info.dim_z, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
@@ -626,20 +593,26 @@ pub fn read_grid4d_uni<T: GridPayload>(name: &str, grid: &mut Grid4d<T>) -> Resu
     if info.bytes_per_element as usize != T::cell_size() {
         return Err(Error::new(format!("readGrid4dUni: grid element size doesn't match: {} vs {}", info.bytes_per_element, T::cell_size())));
     }
-    let num = grid.data().len();
-    let expected = num * T::cell_size();
-    let pos = info.header_bytes;
-    if data.len() < pos + expected {
-        return Err(Error::new(format!("readGrid4dUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-    }
-    let cells = T::read_cells(&data[pos..pos + expected], num);
+    let cells = overlay_cells(grid.data(), &data[info.header_bytes..]);
     *grid.data_mut() = cells;
+    if !stream_ok {
+        return Err(Error::new("readGrid4dUni: stream length does not match (gzclose failed)"));
+    }
     Ok(())
 }
 
 /// Upstream: template <class T> int readGrid4dUni(...) slice read (readTslice >= 0).
+/// The slice gzread is unchecked upstream: an out-of-range/short stream
+/// leaves the slice untouched or partially filled and returns success.
 pub fn read_grid4d_uni_slice<T: GridPayload>(name: &str, read_t: i32, slice: &mut Grid<T>) -> Result<(), Error> {
-    let data = read_gz_bytes(name, "readGrid4dUni")?;
+    let (data, stream_ok) = read_gz_available(name, "readGrid4dUni")?;
+    if data.len() < 4 || (data[0..4] != *b"M4T3" && data[0..4] != *b"M4T2") {
+        return if stream_ok {
+            Ok(())
+        } else {
+            Err(Error::new("readGrid4dUni: stream length does not match (gzclose failed)"))
+        };
+    }
     let info = parse_uni4d_header(&data)?;
     if info.dim_x != slice.get_size_x() || info.dim_y != slice.get_size_y() || info.dim_z != slice.get_size_z() {
         return Err(Error::new(format!("readGrid4dUni: grid dim doesn't match: {}x{}x{} vs {}x{}x{}", info.dim_x, info.dim_y, info.dim_z, slice.get_size_x(), slice.get_size_y(), slice.get_size_z())));
@@ -652,13 +625,13 @@ pub fn read_grid4d_uni_slice<T: GridPayload>(name: &str, read_t: i32, slice: &mu
         return Err(Error::new(format!("readGrid4dUni: grid dim4 slice out of range: {} vs {}", read_t, info.dim_t)));
     }
     let num = slice.data().len();
-    let expected = num * T::cell_size();
-    let offset = info.header_bytes + (read_t as usize) * expected;
-    if data.len() < offset + expected {
-        return Err(Error::new(format!("readGrid4dUni: file too short: {} bytes, expected {}", data.len() - offset, expected)));
+    let offset = info.header_bytes + (read_t as usize) * num * T::cell_size();
+    if offset <= data.len() {
+        overlay_grid(slice, &data[offset..]);
     }
-    let cells = T::read_cells(&data[offset..offset + expected], num);
-    *slice.data_mut() = cells;
+    if !stream_ok {
+        return Err(Error::new("readGrid4dUni: stream length does not match (gzclose failed)"));
+    }
     Ok(())
 }
 
@@ -739,10 +712,16 @@ impl Grid4dUniHandle {
         }
         let num = slice.data().len();
         let mut buf = vec![0u8; num * T::cell_size()];
-        self.reader.read_exact(&mut buf)
-            .map_err(|e| Error::new(format!("readGrid4dUni: can't read slice: {}", e)))?;
-        let cells = T::read_cells(&buf, num);
-        *slice.data_mut() = cells;
+        // upstream optimized path gzreads without checking the count
+        let mut got = 0usize;
+        while got < buf.len() {
+            match self.reader.read(&mut buf[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(_) => break,
+            }
+        }
+        overlay_grid(slice, &buf[..got]);
         self.slices_read += 1;
         Ok(())
     }
@@ -1462,25 +1441,6 @@ mod tests {
     }
 
     #[test]
-    fn write_grid_txt_real_and_vec3_formats() {
-        let mut src = Grid::<Real>::new(Vec3i::new(2, 1, 1), true);
-        src.data_mut()[0] = 1.0 / 3.0;
-        src.data_mut()[1] = 1234567.0;
-        let path = temp_path("mantarust_grid_txt_real.txt");
-        write_grid_txt(&path, &src).unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines[0], "[0,0,0] = 0.333333");
-        assert_eq!(lines[1], "[1,0,0] = 1.23457e+06");
-        let mut vsrc = Grid::<Vec3>::new(Vec3i::new(1, 1, 1), true);
-        vsrc.data_mut()[0] = Vec3::new(0.5, -1.25, 3.0);
-        let vpath = temp_path("mantarust_grid_txt_vec3.txt");
-        write_grid_txt(&vpath, &vsrc).unwrap();
-        let vcontent = std::fs::read_to_string(&vpath).unwrap();
-        assert_eq!(vcontent.lines().next().unwrap(), "[0,0,0] = [+0.500000,-1.250000,+3.000000]");
-    }
-
-    #[test]
     fn quantize_exact_values() {
         let mut v = 1.3f32;
         quantize_real(&mut v, 0.5);
@@ -1570,30 +1530,19 @@ mod tests {
     }
 
     #[test]
-    fn write_grid_txt_int() {
-        let size = Vec3i::new(2, 2, 1);
-        let mut src = Grid::<i32>::new(size, true);
-        for (idx, v) in src.data_mut().iter_mut().enumerate() {
-            *v = idx as i32 - 1;
-        }
-        let path = temp_path("mantarust_grid_txt_int.txt");
-        write_grid_txt(&path, &src).unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "[0,0,0] = -1");
-        assert_eq!(lines[1], "[1,0,0] = 0");
-        assert_eq!(lines[2], "[0,1,0] = 1");
-        assert_eq!(lines[3], "[1,1,0] = 2");
+    fn write_grid_txt_upstream_bug() {
+        // upstream missing-braces bug: file created empty, returns failure
+        let src = Grid::<i32>::new(Vec3i::new(2, 2, 1), true);
+        let path = temp_path("mantarust_grid_txt_bug.txt");
+        assert!(write_grid_txt(&path, &src).is_err());
+        assert_eq!(std::fs::read(&path).unwrap().len(), 0);
+        let rsrc = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        assert!(write_grid_txt(&path, &rsrc).is_err());
+        assert_eq!(std::fs::read(&path).unwrap().len(), 0);
+        let vsrc = Grid::<Vec3>::new(Vec3i::new(2, 2, 1), true);
+        assert!(write_grid_txt(&path, &vsrc).is_err());
+        assert_eq!(std::fs::read(&path).unwrap().len(), 0);
     }
-
-    fn write_gz_file(path: &str, data: &[u8]) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut enc = GzEncoder::new(file, Compression::fast());
-        enc.write_all(data).unwrap();
-        enc.finish().unwrap();
-    }
-
     #[test]
     fn vol_real_roundtrip() {
         let size = Vec3i::new(2, 2, 2);

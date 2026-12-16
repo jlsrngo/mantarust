@@ -532,9 +532,16 @@ impl Mesh {
             let (l0, l1, l2) = (norm_square(n0), norm_square(n1), norm_square(n2));
             let nm = cross(n0, n1);
             let tr = self.tris[t as usize].c;
-            self.nodes[tr[0] as usize].normal += nm * (1.0 / (l0 * l2));
-            self.nodes[tr[1] as usize].normal += nm * (1.0 / (l0 * l1));
-            self.nodes[tr[2] as usize].normal += nm * (1.0 / (l1 * l2));
+            // upstream: scalar operator* is templated on the scalar type,
+            // so nm * (1.0/(l0*l2)) multiplies in double and only then
+            // rounds each component to Real (bit-exact vs the C++ build)
+            let term = |prod: Real| -> Vec3 {
+                let w = 1.0f64 / prod as f64;
+                Vec3::new((nm.x as f64 * w) as Real, (nm.y as f64 * w) as Real, (nm.z as f64 * w) as Real)
+            };
+            self.nodes[tr[0] as usize].normal += term(l0 * l2);
+            self.nodes[tr[1] as usize].normal += term(l0 * l1);
+            self.nodes[tr[2] as usize].normal += term(l1 * l2);
         }
         for n in self.nodes.iter_mut() { normalize(&mut n.normal); }
     }

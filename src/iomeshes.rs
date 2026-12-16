@@ -34,15 +34,32 @@ fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_gz_bytes(path: &str, what: &str) -> Result<Vec<u8>, Error> {
+/// Read a gzip file's available decompressed prefix plus a clean-EOF
+/// flag (upstream gzreads into caller buffers; gzclose then reports
+/// stream errors). A missing file is Err (upstream: gzopen null).
+fn read_gz_available(path: &str, what: &str) -> Result<(Vec<u8>, bool), Error> {
     let file = std::fs::File::open(path)
         .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
     let mut gz = GzDecoder::new(file);
     let mut buf = Vec::new();
-    gz.read_to_end(&mut buf)
-        .map_err(|e| Error::new(format!("{}: can't read '{}': {}", what, path, e)))?;
-    Ok(buf)
+    let stream_ok = gz.read_to_end(&mut buf).is_ok();
+    Ok((buf, stream_ok))
 }
+
+/// Overlay a possibly-short payload prefix onto current mdata bytes,
+/// mirroring upstream gzread directly into the destination buffer.
+fn overlay_mdata<T: MdataCell>(data: &mut Vec<T>, payload: &[u8]) {
+    let total = data.len() * T::DISK_BYTES_PER_ELEMENT;
+    let n = payload.len().min(total);
+    if n == 0 {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(total);
+    T::write_cells(data, &mut bytes);
+    bytes[..n].copy_from_slice(&payload[..n]);
+    *data = T::read_cells(&bytes, data.len());
+}
+
 
 fn obj_transform(p: Vec3, dx: Real, gs: Vec3i) -> Vec3 {
     Vec3::new(
@@ -62,20 +79,22 @@ pub fn write_obj_file(name: &str, mesh: &Mesh, dx: Real, gs: Vec3i) -> Result<()
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeObjFile: can't open file '{}': {}", name, e)))?;
     let mut ofs = std::io::BufWriter::new(file);
-    writeln!(ofs, "o MantaMesh")
+    // upstream writes via text-mode ofstream (CRLF on Windows)
+    let nl = if cfg!(windows) { "\r\n" } else { "\n" };
+    write!(ofs, "o MantaMesh{}", nl)
         .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     for node in &mesh.nodes {
         let p = obj_transform(node.pos, dx, gs);
-        writeln!(ofs, "v {} {} {} ", format_f32_g(p.x), format_f32_g(p.y), format_f32_g(p.z))
+        write!(ofs, "v {} {} {} {}", format_f32_g(p.x), format_f32_g(p.y), format_f32_g(p.z), nl)
             .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     }
     for node in &mesh.nodes {
         let n = node.normal;
-        writeln!(ofs, "vn {} {} {} ", format_f32_g(n.x), format_f32_g(n.y), format_f32_g(n.z))
+        write!(ofs, "vn {} {} {} {}", format_f32_g(n.x), format_f32_g(n.y), format_f32_g(n.z), nl)
             .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     }
     for t in &mesh.tris {
-        writeln!(ofs, "f {} {} {} ", t.c[0] + 1, t.c[1] + 1, t.c[2] + 1)
+        write!(ofs, "f {} {} {} {}", t.c[0] + 1, t.c[1] + 1, t.c[2] + 1, nl)
             .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     }
     ofs.flush()
@@ -83,39 +102,162 @@ pub fn write_obj_file(name: &str, mesh: &Mesh, dx: Real, gs: Vec3i) -> Result<()
     Ok(())
 }
 
-struct ObjTokens<'a> {
-    toks: Vec<(&'a str, usize)>,
-    idx: usize,
-    last_line: usize,
+struct ObjStream {
+    chars: Vec<char>,
+    pos: usize,
+    failed: bool,
 }
 
-impl ObjTokens<'_> {
-    fn next_token(&mut self) -> Option<&str> {
-        let t = self.toks.get(self.idx)?;
-        self.idx += 1;
-        self.last_line = t.1;
-        Some(t.0)
+impl ObjStream {
+    fn new(content: &str) -> Self {
+        ObjStream { chars: content.chars().collect(), pos: 0, failed: false }
     }
-    fn kill_rest_of_line(&mut self) {
-        while self.idx < self.toks.len() && self.toks[self.idx].1 == self.last_line {
-            self.idx += 1;
+    fn skip_ws(&mut self) {
+        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
         }
     }
-    fn parse3(&mut self) -> Result<(Real, Real, Real), Error> {
+    fn read_word(&mut self) -> Option<String> {
+        if self.failed {
+            return None;
+        }
+        self.skip_ws();
+        if self.pos >= self.chars.len() {
+            self.failed = true;
+            return None;
+        }
+        let start = self.pos;
+        while self.pos < self.chars.len() && !self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+        Some(self.chars[start..self.pos].iter().collect())
+    }
+    fn kill_line(&mut self) {
+        if self.failed {
+            return;
+        }
+        while self.pos < self.chars.len() {
+            let c = self.chars[self.pos];
+            self.pos += 1;
+            if c == '\n' {
+                return;
+            }
+        }
+        self.failed = true;
+    }
+    fn scan_float(&mut self) -> Option<f32> {
+        // longest valid strtod-style prefix at pos (caller skipped ws)
+        let start = self.pos;
+        let n = self.chars.len();
+        let rest: String = self.chars[start..(start + 8).min(n)].iter().collect::<String>().to_ascii_lowercase();
+        let neg = rest.starts_with('-');
+        let body = rest.trim_start_matches(['-', '+']);
+        if body.starts_with("inf") {
+            let adv = if body.starts_with("infinity") { 8 } else { 3 };
+            self.pos = start + adv + usize::from(neg || rest.starts_with('+'));
+            return Some(if neg { f32::NEG_INFINITY } else { f32::INFINITY });
+        }
+        if body.starts_with("nan") {
+            self.pos = start + 3 + usize::from(neg || rest.starts_with('+'));
+            return Some(if neg { -f32::NAN } else { f32::NAN });
+        }
+        let mut i = start;
+        if i < n && (self.chars[i] == '+' || self.chars[i] == '-') {
+            i += 1;
+        }
+        let mut digits = 0usize;
+        while i < n && self.chars[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+        if i < n && self.chars[i] == '.' {
+            i += 1;
+            while i < n && self.chars[i].is_ascii_digit() {
+                i += 1;
+                digits += 1;
+            }
+        }
+        if digits == 0 {
+            return None;
+        }
+        if i < n && (self.chars[i] == 'e' || self.chars[i] == 'E') {
+            let mut j = i + 1;
+            if j < n && (self.chars[j] == '+' || self.chars[j] == '-') {
+                j += 1;
+            }
+            let mut edigits = 0usize;
+            while j < n && self.chars[j].is_ascii_digit() {
+                j += 1;
+                edigits += 1;
+            }
+            if edigits > 0 {
+                i = j;
+            }
+        }
+        let text: String = self.chars[start..i].iter().collect();
+        self.pos = i;
+        text.parse::<f64>().ok().map(|v| v as f32)
+    }
+    fn parse3(&mut self) -> (Real, Real, Real) {
         let mut vals = [0.0f32; 3];
         for slot in vals.iter_mut() {
-            let tok = self.next_token().ok_or_else(|| Error::new("readObjFile: unexpected end of file"))?;
-            *slot = tok.parse::<Real>().map_err(|e| Error::new(format!("readObjFile: bad number '{}': {}", tok, e)))?;
+            if self.failed {
+                continue;
+            }
+            self.skip_ws();
+            if self.pos >= self.chars.len() {
+                self.failed = true;
+                *slot = 0.0;
+                continue;
+            }
+            match self.scan_float() {
+                Some(v) => *slot = v,
+                None => {
+                    self.failed = true;
+                    *slot = 0.0;
+                }
+            }
         }
-        Ok((vals[0], vals[1], vals[2]))
+        (vals[0], vals[1], vals[2])
     }
+}
+
+fn atoi_cxx(s: &str) -> i32 {
+    let mut it = s.chars().peekable();
+    let mut neg = false;
+    if let Some(&c) = it.peek() {
+        if c == '-' {
+            neg = true;
+            it.next();
+        } else if c == '+' {
+            it.next();
+        }
+    }
+    let mut v: i64 = 0;
+    let mut any = false;
+    while let Some(&c) = it.peek() {
+        if !c.is_ascii_digit() {
+            break;
+        }
+        any = true;
+        v = v.saturating_mul(10).saturating_add(c as i64 - '0' as i64);
+        it.next();
+    }
+    if !any {
+        return 0;
+    }
+    (if neg { -v } else { v }) as i32
 }
 
 /// Upstream: int readObjFile(const std::string& name, Mesh* mesh, bool append);
-/// Token-stream semantics mirror upstream operator>> reads (arguments may
-/// span lines; the rest of the last consumed line is discarded). No inverse
-/// dx/gs transform on read (upstream asymmetry), and vn normals are parsed
-/// but discarded (upstream bug preserved).
+/// Char-stream semantics mirror upstream operator>> extraction including
+/// its failbit behavior: a failed numeric extraction stores 0, later
+/// extractions become no-ops, and the read then ends with success (the
+/// partially built mesh is kept). Face tokens use atoi prefix parsing
+/// and are only re-read while the stream is good (a failed extraction
+/// reuses the previous face token, exactly like the C++ string).
+/// No inverse dx/gs transform on read (upstream asymmetry), and vn
+/// normals are parsed but discarded (upstream bug preserved).
 pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Error> {
     let content = std::fs::read_to_string(name)
         .map_err(|e| Error::new(format!("readObjFile: can't open file '{}': {}", name, e)))?;
@@ -124,56 +266,55 @@ pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Er
     }
     let nodebase = mesh.num_nodes();
     let mut cnt = nodebase;
-    let mut toks = ObjTokens {
-        toks: content
-            .lines()
-            .enumerate()
-            .flat_map(|(li, line)| line.split_whitespace().map(move |t| (t, li)))
-            .collect(),
-        idx: 0,
-        last_line: 0,
-    };
-    while let Some(id) = toks.next_token() {
+    let mut stream = ObjStream::new(&content);
+    while !stream.failed {
+        let Some(id) = stream.read_word() else { break };
         if id.starts_with('#') {
-            toks.kill_rest_of_line();
+            stream.kill_line();
             continue;
         }
-        match id {
+        match id.as_str() {
             "vn" => {
                 if mesh.num_nodes() == 0 {
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
                 // upstream copies the node and never stores the normal back
-                let _parsed = toks.parse3()?;
+                let _parsed = stream.parse3();
                 if cnt >= mesh.num_nodes() {
+                    // upstream indexes nodes(cnt) unchecked (UB); keep guard
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
                 cnt += 1;
             }
             "v" => {
-                let (x, y, z) = toks.parse3()?;
+                let (x, y, z) = stream.parse3();
                 mesh.add_node(Node::new(Vec3::new(x, y, z)));
             }
             "g" => {
-                let _ = toks.next_token();
+                let _ = stream.read_word();
             }
             "f" => {
+                let mut face = String::new();
                 let mut t = Triangle::new(0, 0, 0);
-                for i in 0..3 {
-                    let face = toks.next_token().ok_or_else(|| Error::new("readObjFile: unexpected end of file"))?;
+                for slot in t.c.iter_mut() {
+                    if !stream.failed {
+                        match stream.read_word() {
+                            Some(tok) => face = tok,
+                            None => stream.failed = true,
+                        }
+                    }
                     let head = face.split('/').next().unwrap_or("");
-                    let raw: i32 = head.parse().unwrap_or(0);
-                    let idx = raw - 1;
+                    let idx = atoi_cxx(head) - 1;
                     if idx < 0 {
                         return Err(Error::new("readObjFile: invalid face encountered"));
                     }
-                    t.c[i] = idx + nodebase;
+                    *slot = idx + nodebase;
                 }
                 mesh.add_tri(t);
             }
             _ => {}
         }
-        toks.kill_rest_of_line();
+        stream.kill_line();
     }
     Ok(())
 }
@@ -188,24 +329,23 @@ struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
-    fn i32(&mut self) -> Result<i32, Error> {
-        if self.pos + 4 > self.data.len() {
-            return Err(Error::new("readBobj: truncated file"));
+    // upstream gzreads into zero-initialized locals: bytes past the
+    // available prefix stay zero (counts and floats alike)
+    fn i32_partial(&mut self) -> i32 {
+        let mut b = [0u8; 4];
+        let avail = self.data.len().saturating_sub(self.pos);
+        let n = avail.min(4);
+        if n > 0 {
+            b[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
         }
-        let v = i32::from_ne_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap());
-        self.pos += 4;
-        Ok(v)
+        i32::from_ne_bytes(b)
     }
-    fn f32(&mut self) -> Result<Real, Error> {
-        if self.pos + 4 > self.data.len() {
-            return Err(Error::new("readBobj: truncated file"));
-        }
-        let v = Real::from_ne_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap());
-        self.pos += 4;
-        Ok(v)
+    fn f32_partial(&mut self) -> Real {
+        Real::from_ne_bytes(self.i32_partial().to_ne_bytes())
     }
-    fn vec3f(&mut self) -> Result<Vec3, Error> {
-        Ok(Vec3::new(self.f32()?, self.f32()?, self.f32()?))
+    fn vec3_partial(&mut self) -> Vec3 {
+        Vec3::new(self.f32_partial(), self.f32_partial(), self.f32_partial())
     }
 }
 
@@ -246,47 +386,51 @@ pub fn write_bobj_file(name: &str, mesh: &mut Mesh, dx: Real, gs: Vec3i) -> Resu
 }
 
 /// Upstream: int readBobjFile(const string& name, Mesh* mesh, bool append);
-/// Append is not implemented upstream (error), preserved here.
+/// Append is not implemented upstream (error), preserved here. All
+/// gzreads are unchecked upstream: a short stream partially fills the
+/// mesh (zero-padded counts/positions) and still returns success
+/// (gzclose result); extra normals beyond the vertex count are read
+/// and discarded (upstream writes them out of bounds).
 pub fn read_bobj_file(name: &str, mesh: &mut Mesh, append: bool, dx: Real, gs: Vec3i) -> Result<(), Error> {
     if append {
         return Err(Error::new("readBobj: append not yet implemented!"));
     }
     mesh.clear();
-    let data = read_gz_bytes(name, "readBobj")?;
+    let (data, stream_ok) = read_gz_available(name, "readBobj")?;
     let mut cur = Cursor { data: &data, pos: 0 };
-    let numv = cur.i32()?;
+    let numv = cur.i32_partial();
     if numv < 0 {
         return Err(Error::new("readBobj: negative vertex count"));
     }
     mesh.resize_nodes(numv as usize);
     for i in 0..numv {
-        let p = cur.vec3f()?;
+        let p = cur.vec3_partial();
         mesh.nodes[i as usize].pos = Vec3::new(
             p.x / dx + gs.x as Real * 0.5,
             p.y / dx + gs.y as Real * 0.5,
             p.z / dx + gs.z as Real * 0.5,
         );
     }
-    let numn = cur.i32()?;
-    if numn != numv {
-        return Err(Error::new(format!("readBobj: normals count {} doesn't match vertices {}", numn, numv)));
+    let numn = cur.i32_partial();
+    for i in 0..numn {
+        let n = cur.vec3_partial();
+        if i < numv {
+            mesh.nodes[i as usize].normal = n;
+        }
     }
-    for i in 0..numv {
-        mesh.nodes[i as usize].normal = cur.vec3f()?;
-    }
-    let numt = cur.i32()?;
+    let numt = cur.i32_partial();
     if numt < 0 {
         return Err(Error::new("readBobj: negative triangle count"));
     }
     mesh.resize_tris(numt as usize);
     for t in 0..numt {
-        let a = cur.i32()?;
-        let b = cur.i32()?;
-        let c = cur.i32()?;
-        if a < 0 || b < 0 || c < 0 {
-            return Err(Error::new("readBobj: invalid face encountered"));
-        }
+        let a = cur.i32_partial();
+        let b = cur.i32_partial();
+        let c = cur.i32_partial();
         mesh.tris[t as usize].c = [a, b, c];
+    }
+    if !stream_ok {
+        return Err(Error::new("readBobj: stream length does not match (gzclose failed)"));
     }
     Ok(())
 }
@@ -390,36 +534,39 @@ pub fn write_mdata_uni<T: MdataCell>(name: &str, mdata: &MeshDataImpl<T>) -> Res
 }
 
 /// Upstream: template <class T> int readMdataUni(const std::string& name, MeshDataImpl<T>* mdata);
+/// Upstream resizes first, then asserts type, then gzreads and asserts
+/// the count: a wrong-type file leaves the resized data behind, a short
+/// payload partially fills it, and a non-MD01 ID is a silent no-op
+/// success (only the MD01 branch below runs).
 pub fn read_mdata_uni<T: MdataCell>(name: &str, mdata: &mut MeshDataImpl<T>) -> Result<(), Error> {
-    let data = read_gz_bytes(name, "readMdataUni")?;
-    if data.len() < 4 {
-        return Err(Error::new("readMdataUni: file too short for ID"));
+    let (data, stream_ok) = read_gz_available(name, "readMdataUni")?;
+    if data.len() >= 4 && data[0..4] == *b"MD01" {
+        let n = size_of::<UniMeshHeader>();
+        if data.len() < 4 + n {
+            return Err(Error::new("readMdataUni: file too short for UniMeshHeader"));
+        }
+        let h = UniMeshHeader::from_bytes(&data[4..4 + n])?;
+        if h.dim < 0 {
+            return Err(Error::new("readMdataUni: negative mdata size"));
+        }
+        mdata.data.resize(h.dim as usize, T::default());
+        if h.element_type != 1 {
+            return Err(Error::new(format!("readMdataUni: mdata type doesn't match: elementType {} vs 1", h.element_type)));
+        }
+        if h.bytes_per_element as usize != T::DISK_BYTES_PER_ELEMENT {
+            return Err(Error::new(format!("readMdataUni: mdata element size doesn't match: {} vs {}", h.bytes_per_element, T::DISK_BYTES_PER_ELEMENT)));
+        }
+        let pos = 4 + n;
+        let avail: &[u8] = if pos <= data.len() { &data[pos..] } else { &[] };
+        overlay_mdata(&mut mdata.data, avail);
+        let expected = h.dim as usize * T::DISK_BYTES_PER_ELEMENT;
+        if avail.len() < expected {
+            return Err(Error::new(format!("readMdataUni: stream length does not match, {} vs {}", expected, avail.len())));
+        }
     }
-    let id: [u8; 4] = data[0..4].try_into().unwrap();
-    if id != *b"MD01" {
-        return Err(Error::new(format!("readMdataUni: unknown header {:?}", String::from_utf8_lossy(&id))));
+    if !stream_ok {
+        return Err(Error::new("readMdataUni: stream length does not match (gzclose failed)"));
     }
-    let n = size_of::<UniMeshHeader>();
-    if data.len() < 4 + n {
-        return Err(Error::new("readMdataUni: file too short for UniMeshHeader"));
-    }
-    let h = UniMeshHeader::from_bytes(&data[4..4 + n])?;
-    if h.element_type != 1 {
-        return Err(Error::new(format!("readMdataUni: mdata type doesn't match: elementType {} vs 1", h.element_type)));
-    }
-    if h.bytes_per_element as usize != T::DISK_BYTES_PER_ELEMENT {
-        return Err(Error::new(format!("readMdataUni: mdata element size doesn't match: {} vs {}", h.bytes_per_element, T::DISK_BYTES_PER_ELEMENT)));
-    }
-    if h.dim < 0 {
-        return Err(Error::new("readMdataUni: negative mdata size"));
-    }
-    let num = h.dim as usize;
-    let expected = num * T::DISK_BYTES_PER_ELEMENT;
-    let pos = 4 + n;
-    if data.len() < pos + expected {
-        return Err(Error::new(format!("readMdataUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
-    }
-    mdata.data = T::read_cells(&data[pos..pos + expected], num);
     Ok(())
 }
 #[cfg(test)]
@@ -469,11 +616,12 @@ mod tests {
         let path = temp_path("mantarust_mesh_content.obj");
         write_obj_file(&path, &src, 1.0, Vec3i::new(0, 0, 0)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("o MantaMesh\n"), "header: {:?}", text);
-        assert!(text.contains("v 0 0 0 \n"), "v0: {:?}", text);
-        assert!(text.contains("v 2 0 0 \n"), "v1: {:?}", text);
-        assert!(text.contains("vn 1 0 0 \n"), "vn0: {:?}", text);
-        assert!(text.contains("f 1 3 2 \n"), "f0: {:?}", text);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "o MantaMesh");
+        assert!(lines.contains(&"v 0 0 0 "), "v0: {:?}", text);
+        assert!(lines.contains(&"v 2 0 0 "), "v1: {:?}", text);
+        assert!(lines.contains(&"vn 1 0 0 "), "vn0: {:?}", text);
+        assert!(lines.contains(&"f 1 3 2 "), "f0: {:?}", text);
     }
 
     #[test]
