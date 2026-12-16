@@ -353,13 +353,14 @@ Static per-function audit against upstream, with these fixes:
 
 Residuals that cannot be byte-identical in principle in this rewrite:
 
-- Compressed .gz bytes differ (zlib vs flate2 deflate implementations);
-  the decompressed content is identical.
-- Uni header info field: upstream fills buildInfoString (build
-  dependent), Rust fills zeros. All upstream/Rust readers ignore this
-  field beyond copying it raw. The MD01 dimX/dimY/dimZ fields are
-  uninitialized garbage upstream (nondeterministic) and likewise
-  ignored by all readers.
+- Uni header info field: the buildInfoString text is replicated
+  exactly (including the reference build's version/platform/date
+  string, 72 chars + NUL at offset 28); the remaining padding bytes
+  of the field are uninitialized stack garbage upstream
+  (nondeterministic per run) and zeros in Rust. All readers ignore
+  the field beyond the C string. The MD01 dimX/dimY/dimZ fields are
+  likewise uninitialized garbage upstream (nondeterministic) and
+  ignored by all readers; Rust writes zeros.
 - .npz container metadata (cnpy zip directory header vs local writer);
   the .npy payload inside is identical.
 - The upstream cnpy .npy writer is corrupt for every type (descr

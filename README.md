@@ -95,7 +95,7 @@ One file per topic:
 
 | Module | What it does |
 | --- | --- |
-| `fileio` | Format headers for Uni files (grid/mesh/particles), Uni size reader, gzip helper |
+| `fileio` | Format headers for Uni files (grid/mesh/particles), Uni size reader, gzip helper (zlib backend; output is byte-identical to upstream for the same payload) |
 | `iogrids` | Grid save/read: Uni, Raw, Vol, Txt, Numpy (`.npy`/`.npz`), incl. Grid4d Uni/Raw and per-slice reads |
 | `iomeshes` | Mesh save/read: Obj/Bobj text and binary, mesh-data Uni |
 | `ioparticles` | Particle and particle-data save/read (Uni) |
