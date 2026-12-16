@@ -104,6 +104,7 @@ One file per topic:
 
 | Path | Contents |
 | --- | --- |
+| `examples/simulasi_contoh.rs` | Runnable smoke scene: advects a density blob and particles, then writes Uni/Numpy files (`cargo run --example simulasi_contoh`) |
 | `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
 | `Cargo.toml` | Package definition; the only dependency is `flate2` (gzip) |
 | `LICENSE` | Apache-2.0 license text |
