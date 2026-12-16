@@ -128,7 +128,7 @@ pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), 
     T::write_cells(grid.data(), &mut payload);
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeGridRaw: can't create '{}': {}", name, e)))?;
-    let mut enc = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    let mut enc = crate::fileio::gz_encoder(file, flate2::Compression::fast());
     enc.write_all(&payload)
         .map_err(|e| Error::new(format!("writeGridRaw: write failed: {}", e)))?;
     enc.finish()
@@ -179,7 +179,7 @@ fn grid_element_type(t: i32) -> Option<i32> {
 fn write_gz_file(path: &str, data: &[u8]) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("writeGridUni: can't create '{}': {}", path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::fast());
+    let mut enc = crate::fileio::gz_encoder(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("writeGridUni: write failed: {}", e)))?;
     enc.finish()
@@ -395,7 +395,7 @@ pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::fast());
+    let mut enc = crate::fileio::gz_encoder(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
     enc.finish()
@@ -1517,7 +1517,7 @@ mod tests {
         let partial = &payload[..payload.len() / 2];
         let path = temp_path("mantarust_raw_trunc.gz");
         let file = std::fs::File::create(&path).unwrap();
-        let mut enc = GzEncoder::new(file, Compression::fast());
+        let mut enc = crate::fileio::gz_encoder(file, Compression::fast());
         enc.write_all(partial).unwrap();
         enc.finish().unwrap();
         let mut dst = Grid::<i32>::new(size, true);

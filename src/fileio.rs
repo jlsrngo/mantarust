@@ -425,6 +425,11 @@ impl GzFile {
     }
 }
 
+pub fn gz_encoder<W: std::io::Write>(w: W, level: flate2::Compression) -> flate2::write::GzEncoder<W> {
+    let os: u8 = if cfg!(windows) { 11 } else { 3 };
+    flate2::GzBuilder::new().operating_system(os).write(w, level)
+}
+
 pub fn safe_gzopen(filename: &str, mode: &str) -> Option<GzFile> {
     if mode.starts_with('r') {
         let file = std::fs::File::open(filename).ok()?;
@@ -432,7 +437,7 @@ pub fn safe_gzopen(filename: &str, mode: &str) -> Option<GzFile> {
     } else {
         let file = std::fs::File::create(filename).ok()?;
         let level = mode.chars().last().and_then(|c| c.to_digit(10)).map(flate2::Compression::new).unwrap_or_default();
-        Some(GzFile::Write(flate2::write::GzEncoder::new(file, level)))
+        Some(GzFile::Write(gz_encoder(file, level)))
     }
 }
 

@@ -12,5 +12,5 @@ parallel = ["dep:rayon"]
 double-precision = []
 
 [dependencies]
-flate2 = "1"
+flate2 = { version = "1", features = ["zlib"] }
 rayon = { version = "1", optional = true }

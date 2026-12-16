@@ -12,7 +12,7 @@ use std::mem::size_of;
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::fast());
+    let mut enc = crate::fileio::gz_encoder(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
     enc.finish()
