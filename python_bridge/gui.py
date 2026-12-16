@@ -40,6 +40,44 @@ def render_frame(canvas, smoke, particles):
     return img
 
 
+def run_smoke_plume(root, canvas, log, frames=FRAMES):
+    smoke = mp.Smoke(SIZE)
+    parts = mp.ParticleSystem()
+    rng = random.Random(777)
+    for ox in (-2.0, 0.0, 2.0):
+        for oy in (-1.0, 1.0):
+            for oz in (-2.0, 0.0, 2.0):
+                if ox * ox + oy * oy + oz * oz <= 6.0:
+                    parts.add_particle((EMITTER[0] + ox + rng.uniform(-0.7, 0.7), EMITTER[1] + oy + rng.uniform(-0.5, 0.5), EMITTER[2] + oz + rng.uniform(-0.7, 0.7)))
+    for frame in range(frames):
+        t = (frame + 1) * DT
+        pulse = 0.55 + 0.45 * math.sin(t * 1.9)
+        ec = (EMITTER[0] + 1.8 * math.sin(t * 0.5), EMITTER[1], EMITTER[2] + 1.8 * math.cos(t * 0.4))
+        smoke.emit(ec, 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse)
+        smoke.step(DT)
+        parts.add_particle((ec[0] + rng.uniform(-1.5, 1.5), ec[1] + rng.uniform(-0.5, 0.5), ec[2] + rng.uniform(-1.5, 1.5)))
+        parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
+        render_frame(canvas, smoke, parts.positions())
+        if frame % 8 == 7 or frame == frames - 1:
+            m, cx, cy, cz = mp.grid_centroid(smoke.density())
+            log.insert("end", "frame %d: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (frame + 1, m, cx, cy, cz))
+            log.see("end")
+        root.update()
+    out = tempfile.mkdtemp(prefix="mantarust_py_gui_")
+    uni = os.path.join(out, "density.uni")
+    mp.write_grid_uni(uni, smoke.density())
+    mp.write_particles_uni(os.path.join(out, "particles.uni"), parts, SIZE)
+    x, y, z, t2, info = mp.get_uni_file_size(uni)
+    log.insert("end", "density file: %dx%dx%d (%s)\n" % (x, y, z, info))
+    for idx, p in enumerate(parts.positions()):
+        if idx < 5:
+            log.insert("end", "particle %d: position=(%.2f, %.2f, %.2f)\n" % (idx, p[0], p[1], p[2]))
+    log.insert("end", "particles: %d\n" % len(parts.positions()))
+    log.insert("end", "written to %s\n" % out)
+    log.see("end")
+    return out
+
+
 def main():
     root = tk.Tk()
     root.title("mantarust smoke plume")
@@ -47,44 +85,7 @@ def main():
     log.pack(side="bottom", fill="x")
     canvas = tk.Canvas(root, width=RENDER_W + 16, height=RENDER_H + 16, bg="#080a12")
     canvas.pack(fill="both", expand=True)
-
-    def run():
-        smoke = mp.Smoke(SIZE)
-        parts = mp.ParticleSystem()
-        rng = random.Random(777)
-        for ox in (-2.0, 0.0, 2.0):
-            for oy in (-1.0, 1.0):
-                for oz in (-2.0, 0.0, 2.0):
-                    if ox * ox + oy * oy + oz * oz <= 6.0:
-                        parts.add_particle((EMITTER[0] + ox + rng.uniform(-0.7, 0.7), EMITTER[1] + oy + rng.uniform(-0.5, 0.5), EMITTER[2] + oz + rng.uniform(-0.7, 0.7)))
-        for frame in range(FRAMES):
-            t = (frame + 1) * DT
-            pulse = 0.55 + 0.45 * math.sin(t * 1.9)
-            ec = (EMITTER[0] + 1.8 * math.sin(t * 0.5), EMITTER[1], EMITTER[2] + 1.8 * math.cos(t * 0.4))
-            smoke.emit(ec, 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse)
-            smoke.step(DT)
-            parts.add_particle((ec[0] + rng.uniform(-1.5, 1.5), ec[1] + rng.uniform(-0.5, 0.5), ec[2] + rng.uniform(-1.5, 1.5)))
-            parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
-            render_frame(canvas, smoke, parts.positions())
-            if frame % 8 == 7 or frame == FRAMES - 1:
-                m, cx, cy, cz = mp.grid_centroid(smoke.density())
-                log.insert("end", "frame %d: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (frame + 1, m, cx, cy, cz))
-                log.see("end")
-            root.update()
-        out = tempfile.mkdtemp(prefix="mantarust_py_gui_")
-        uni = os.path.join(out, "density.uni")
-        mp.write_grid_uni(uni, smoke.density())
-        mp.write_particles_uni(os.path.join(out, "particles.uni"), parts, SIZE)
-        x, y, z, t2, info = mp.get_uni_file_size(uni)
-        log.insert("end", "density file: %dx%dx%d (%s)\n" % (x, y, z, info))
-        for idx, p in enumerate(parts.positions()):
-            if idx < 5:
-                log.insert("end", "particle %d: position=(%.2f, %.2f, %.2f)\n" % (idx, p[0], p[1], p[2]))
-        log.insert("end", "particles: %d\n" % len(parts.positions()))
-        log.insert("end", "written to %s\n" % out)
-        log.see("end")
-
-    btn = tk.Button(root, text="Run smoke plume", command=run)
+    btn = tk.Button(root, text="Run smoke plume", command=lambda: run_smoke_plume(root, canvas, log))
     btn.pack(side="top", fill="x")
     root.mainloop()
 

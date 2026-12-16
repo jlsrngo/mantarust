@@ -32,6 +32,27 @@ def draw_water(canvas, water, size, particles=None):
             canvas.create_oval(x - r, y - r, x + r, y + r, fill="#dff2ff", outline="")
 
 
+def run_water_drop(root, canvas, log, frames=FRAMES):
+    water = mp.Water(SIZE)
+    log.insert("end", "start: fluid cells=%d\n" % water.fluid_cells())
+    draw_water(canvas, water, SIZE, water.particle_positions())
+    for frame in range(frames):
+        water.step(DT)
+        if frame % 8 == 7 or frame == frames - 1:
+            log.insert("end", "frame %d: fluid cells=%d\n" % (frame + 1, water.fluid_cells()))
+            log.see("end")
+        draw_water(canvas, water, SIZE, water.particle_positions())
+        root.update()
+    out = tempfile.mkdtemp(prefix="mantarust_py_water_")
+    uni = os.path.join(out, "phi.uni")
+    mp.write_grid_uni(uni, water.phi())
+    x, y, z, t, info = mp.get_uni_file_size(uni)
+    log.insert("end", "phi file: %dx%dx%d (%s)\n" % (x, y, z, info))
+    log.insert("end", "written to %s\n" % out)
+    log.see("end")
+    return out
+
+
 def main():
     root = tk.Tk()
     root.title("mantarust water")
@@ -39,27 +60,7 @@ def main():
     log.pack(side="bottom", fill="x")
     canvas = tk.Canvas(root, width=RENDER_W + 16, height=RENDER_H + 16, bg="#080a12")
     canvas.pack(fill="both", expand=True)
-
-    def run():
-        water = mp.Water(SIZE)
-        log.insert("end", "start: fluid cells=%d\n" % water.fluid_cells())
-        draw_water(canvas, water, SIZE, water.particle_positions())
-        for frame in range(FRAMES):
-            water.step(DT)
-            if frame % 8 == 7 or frame == FRAMES - 1:
-                log.insert("end", "frame %d: fluid cells=%d\n" % (frame + 1, water.fluid_cells()))
-                log.see("end")
-            draw_water(canvas, water, SIZE, water.particle_positions())
-            root.update()
-        out = tempfile.mkdtemp(prefix="mantarust_py_water_")
-        uni = os.path.join(out, "phi.uni")
-        mp.write_grid_uni(uni, water.phi())
-        x, y, z, t, info = mp.get_uni_file_size(uni)
-        log.insert("end", "phi file: %dx%dx%d (%s)\n" % (x, y, z, info))
-        log.insert("end", "written to %s\n" % out)
-        log.see("end")
-
-    btn = tk.Button(root, text="Drop the water", command=run)
+    btn = tk.Button(root, text="Drop the water", command=lambda: run_water_drop(root, canvas, log))
     btn.pack(side="top", fill="x")
     root.mainloop()
 
