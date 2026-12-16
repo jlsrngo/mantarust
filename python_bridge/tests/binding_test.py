@@ -285,6 +285,9 @@ def main():
     assert seq1 == seq2 and all(0.0 <= v <= 1.0 for v in seq1), seq1
     assert 0 <= r1.rand_int() < 4294967296
     print("RandomStream ok", seq1[0])
+    assert mp.TypeFluid == 1 and mp.TypeObstacle == 2 and mp.TypeOpen if hasattr(mp, "TypeOpen") else mp.TypeFluid == 1
+    assert mp.PcMIC == 1 and mp.PcMGDynamic == 2 and mp.IntRK4 == 2 and mp.PtypeTracer == 16
+    print("Defines constants ok")
     print("BINDING TEST PASS")
 
 
