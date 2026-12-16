@@ -1,4 +1,4 @@
-use mantarust::grid::cell_type::TYPE_FLUID;
+use mantarust::grid::cell_type::{TYPE_EMPTY, TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
 use mantarust::particle::{BasicParticleData, ParticleSystem};
 use mantarust::conjugategrad::MgPrecondition;
@@ -293,6 +293,130 @@ impl SmokePy {
     }
 }
 
+#[pyclass(unsendable, name = "Water")]
+struct WaterPy {
+    flags: FlagGrid,
+    vel: VecGrid,
+    phi: RealGrid,
+    pressure: RealGrid,
+    parts: ParticleSystem<BasicParticleData>,
+    mg: Option<Box<dyn MgPrecondition>>,
+    dims: Vec3i,
+    step_count: u64,
+}
+
+#[pymethods]
+impl WaterPy {
+    #[new]
+    fn new(dims: (i32, i32, i32)) -> Self {
+        let size = to_vec3i(dims);
+        let mut flags = FlagGrid::flag_new(size, true);
+        flags.set_const(TYPE_EMPTY);
+        for k in 0..size.z {
+            for j in 0..size.y {
+                for i in 0..size.x {
+                    if i == 0 || j == 0 || k == 0 || i == size.x - 1 || j == size.y - 1 || k == size.z - 1 {
+                        flags.set(i, j, k, TYPE_OBSTACLE);
+                    }
+                }
+            }
+        }
+        let mut phi = RealGrid::new(size, true);
+        let center = Vec3::new(size.x as f32 * 0.5, size.y as f32 * 0.68, size.z as f32 * 0.5);
+        let half = Vec3::new(size.x as f32 * 0.31, size.y as f32 * 0.20, size.z as f32 * 0.27);
+        for k in 0..size.z {
+            for j in 0..size.y {
+                for i in 0..size.x {
+                    let p = Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5);
+                    let q = Vec3::new((p.x - center.x).abs() - half.x, (p.y - center.y).abs() - half.y, (p.z - center.z).abs() - half.z);
+                    let outside = mantarust::vectorbase::norm(Vec3::new(q.x.max(0.0), q.y.max(0.0), q.z.max(0.0)));
+                    let inside = q.x.max(q.y.max(q.z)).min(0.0);
+                    phi.set(i, j, k, outside + inside);
+                }
+            }
+        }
+        for k in 0..size.z {
+            for j in 0..size.y {
+                for i in 0..size.x {
+                    if i == 0 || j == 0 || k == 0 || i == size.x - 1 || j == size.y - 1 || k == size.z - 1 {
+                        continue;
+                    }
+                    if *phi.get(i, j, k) < 0.0 {
+                        flags.set(i, j, k, TYPE_FLUID);
+                    }
+                }
+            }
+        }
+        let mut parts = ParticleSystem::<BasicParticleData>::basic_new();
+        for k in (0..size.z).step_by(2) {
+            for j in (0..size.y).step_by(2) {
+                for i in (0..size.x).step_by(2) {
+                    if *phi.get(i, j, k) < 0.0 {
+                        parts.add_particle(Vec3::new(i as f32 + 0.5, j as f32 + 0.5, k as f32 + 0.5));
+                    }
+                }
+            }
+        }
+        WaterPy {
+            flags,
+            vel: VecGrid::mac_new(size, true),
+            phi,
+            pressure: RealGrid::new(size, true),
+            parts,
+            mg: None,
+            dims: size,
+            step_count: 0,
+        }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32) {
+        (self.dims.x, self.dims.y, self.dims.z)
+    }
+
+    fn sync_flags(&mut self) {
+        for k in 0..self.dims.z {
+            for j in 0..self.dims.y {
+                for i in 0..self.dims.x {
+                    if i == 0 || j == 0 || k == 0 || i == self.dims.x - 1 || j == self.dims.y - 1 || k == self.dims.z - 1 {
+                        continue;
+                    }
+                    let t = if *self.phi.get(i, j, k) < 0.0 { TYPE_FLUID } else { TYPE_EMPTY };
+                    self.flags.set(i, j, k, t);
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, dt: f32) -> PyResult<()> {
+        self.sync_flags();
+        mantarust::extforces::add_gravity_no_scale(&self.flags, &mut self.vel, Vec3::new(0.0, -9.0, 0.0), None, dt);
+        let old_vel = self.vel.clone();
+        conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
+        let opts = mantarust::pressure::PressureOpts::default();
+        conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, Some(&self.phi), None, None, None, None, None, &mut self.mg))?;
+        conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.phi, 2, 1.0, 1, 2, 1, dt))?;
+        self.step_count += 1;
+        if self.step_count % 4 == 0 {
+            self.phi.reinit_marching(&self.flags, 4.0, None, false, true, TYPE_OBSTACLE);
+        }
+        conv(self.parts.advect_in_grid(&self.flags, &self.vel, 0, false, true, false, None, 0, dt))?;
+        Ok(())
+    }
+
+    fn phi(&self) -> RealGridPy {
+        RealGridPy { inner: self.phi.clone() }
+    }
+
+    fn fluid_cells(&self) -> usize {
+        self.phi.data().iter().filter(|v| **v < 0.0).count()
+    }
+
+    fn particle_positions(&self) -> Vec<(f32, f32, f32)> {
+        self.parts.data.iter().map(|p| (p.pos.x, p.pos.y, p.pos.z)).collect()
+    }
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -300,6 +424,7 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<VecGridPy>()?;
     m.add_class::<ParticleSystemPy>()?;
     m.add_class::<SmokePy>()?;
+    m.add_class::<WaterPy>()?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;
     m.add_function(wrap_pyfunction!(write_numpy, m)?)?;

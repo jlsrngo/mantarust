@@ -105,7 +105,7 @@ One file per topic:
 | Path | Contents |
 | --- | --- |
 | `examples/smoke_scene.rs` | Runnable buoyant smoke plume (buoyancy + curl noise + pressure projection), writes Uni/Numpy files (`cargo run --release --example smoke_scene`) |
-| `python_bridge/` | Separate PyO3 bridge crate (core library untouched): Python smoke test, `Smoke` plume class, and a Tkinter GUI (`python_bridge/gui.py`) |
+| `python_bridge/` | Separate PyO3 bridge crate (core library untouched): Python smoke test, `Smoke`/`Water` demo classes, and Tkinter GUIs (`python_bridge/gui.py`, `python_bridge/water_gui.py`) |
 | `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
 | `Cargo.toml` | Package definition; the only dependency is `flate2` (gzip) |
 | `LICENSE` | Apache-2.0 license text |
