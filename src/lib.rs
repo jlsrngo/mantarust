@@ -21,6 +21,7 @@ pub mod flip;
 pub mod general;
 pub mod fileio;
 pub mod iogrids;
+pub mod iomeshes;
 pub mod implicitdensityprojection;
 pub mod initplugins;
 pub mod grid;
