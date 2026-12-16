@@ -1,103 +1,112 @@
 # mantarust
 
-Library Rust untuk simulasi fluida yang berjalan tanpa antarmuka
-grafis (headless): solver grid 2D/3D dan 4D, sistem partikel, mesh,
-level set, efek-efek turunannya, dan pembacaan/penulisan semua file
-hasil simulasinya.
+A headless Rust library for fluid simulation: 2D/3D (and 4D) grid
+solvers, particle systems, meshes, level sets, related effects, and
+reading/writing all of their data files. There is no GUI and no
+Python binding in the core.
 
-## Isi repo
+## Repository contents
 
-### `src/` — library
+### `src/` — the library
 
-Satu file per topik. Berikut fungsinya, dikelompokkan:
+One file per topic:
 
-**Fondasi & matematika**
+#### Core & math
 
-- `vectorbase` — vektor 3D (`Vec3`/`Vec3i`): dot, cross, norm, clamp.
-- `vector4d` — vektor 4D (`Vec4`/`Vec4i`).
-- `general` — error, helper skalar (clamp, safeDivide), waktu, level debug.
-- `kernel` — pola iterasi atas sel grid (rentang indeks 1D/2D/3D/4D).
-- `matrixbase`, `rcmatrix` — matriks umum dan matriks sparse.
-- `quaternion` — rotasi dengan quaternion.
-- `randomstream` — generator angka acak MT19937.
-- `integrator` — integrasi titik Euler, RK2, RK4.
-- `interpol` — interpolasi nilai pada grid/MACgrid.
-- `solvana` — penyelesai sistem overdetermined.
-- `timing` — pencatat waktu eksekusi simulasi.
+| Module | What it does |
+| --- | --- |
+| `vectorbase` | 3D vectors (`Vec3`/`Vec3i`): dot, cross, norm, clamp |
+| `vector4d` | 4D vectors (`Vec4`/`Vec4i`) |
+| `general` | Error type, scalar helpers (clamp, safe divide), time, debug level |
+| `kernel` | Iteration patterns over grid cells (1D/2D/3D/4D ranges) |
+| `matrixbase`, `rcmatrix` | Dense and sparse matrix types |
+| `quaternion` | Quaternion rotations |
+| `randomstream` | MT19937 random number generator |
+| `integrator` | Point integration with Euler, RK2, RK4 |
+| `interpol` | Interpolation of grid/MAC values |
+| `solvana` | Solver for overdetermined linear systems |
+| `timing` | Simulation timing/clock helpers |
 
-**Grid & solver**
+#### Grids & solvers
 
-- `grid` — `Grid<Real/int/Vec3>`, MACGrid, FlagGrid dan operasi dasarnya.
-- `grid4d` — grid empat dimensi (x, y, z, t).
-- `fluidsolver` — pengelola simulasi: ukuran domain, `dx`, objek terdaftar.
-- `conjugategrad` — solver conjugate-gradient untuk persamaan Poisson.
-- `multigrid` — preconditioner multigrid untuk solver tekanan.
-- `pressure` — proyeksi tekanan agar kecepatan tak-termampatkan.
-- `fastmarch` — fast marching untuk signed distance function.
-- `levelset` — permukaan level set: reinit, gabung/kurang, mesh ke SDF.
-- `mcubes` — tabel marching cubes untuk membuat mesh dari isosurface.
-- `commonkernels` — kernel grid umum (boundary, clamp, dsb).
+| Module | What it does |
+| --- | --- |
+| `grid` | `Grid<Real/int/Vec3>`, MACGrid, FlagGrid and their basic operations |
+| `grid4d` | Four-dimensional grids (x, y, z, t) |
+| `fluidsolver` | Simulation manager: domain size, `dx`, registered objects |
+| `conjugategrad` | Conjugate-gradient solver for Poisson equations |
+| `multigrid` | Multigrid preconditioner for the pressure solver |
+| `pressure` | Pressure projection making velocities divergence-free |
+| `fastmarch` | Fast marching for signed distance fields |
+| `levelset` | Level-set surfaces: reinitialization, union/subtract, mesh to SDF |
+| `mcubes` | Marching-cubes tables for meshing isosurfaces |
+| `commonkernels` | Common grid kernels (boundaries, clamping, ...) |
 
-**Partikel**
+#### Particles
 
-- `particle` — sistem partikel dasar berikut channel datanya (Real/Vec3/int)
-  dan statusnya (spray, bubble, foam, tracer, terhapus/PDELETE).
-- `flip` — helper FLIP untuk partikel fluida.
-- `apic` — advokasi APIC (affine particle-in-cell).
-- `advection` — advokasi semi-Lagrange untuk grid.
-- `secondaryparticles` — partikel sekunder yang lahir dari permukaan.
-- `ptsplugins` — operasi/plugin tingkat titik partikel.
-- `turbulencepart` — partikel turbulensi.
-- `vortexpart` — partikel vortex.
+| Module | What it does |
+| --- | --- |
+| `particle` | Basic particle system with per-particle data channels (Real/Vec3/int) and status flags (spray, bubble, foam, tracer, deleted) |
+| `flip` | FLIP helpers for fluid particles |
+| `apic` | APIC (affine particle-in-cell) advection |
+| `advection` | Semi-Lagrangian advection for grids |
+| `secondaryparticles` | Secondary particles spawned from surfaces |
+| `ptsplugins` | Per-particle point operations |
+| `turbulencepart` | Turbulence particles |
+| `vortexpart` | Vortex particles |
 
-**Mesh & geometri**
+#### Meshes & geometry
 
-- `mesh` — kontainer mesh: node, segitiga, corner, channel, dan mesh-data.
-- `meshplugins` — operasi dan perbaikan mesh.
-- `edgecollapse` — penyederhanaan mesh dengan edge collapse.
-- `shapes` — bentuk geometri dasar (box, sphere, dsb).
-- `movingobs` — rintangan bergerak di dalam domain.
+| Module | What it does |
+| --- | --- |
+| `mesh` | Mesh container: nodes, triangles, corners, channels, mesh data |
+| `meshplugins` | Mesh operations and cleanup |
+| `edgecollapse` | Mesh simplification by edge collapse |
+| `shapes` | Basic geometric shapes (box, sphere, ...) |
+| `movingobs` | Moving obstacles inside the domain |
 
-**Efek**
+#### Effects
 
-- `fire` — pembakaran bahan bakar, difusi, dan nyala api.
-- `waves` — simulasi gelombang air (persamaan gelombang).
-- `surfaceturbulence` — turbulensi pada permukaan fluida.
-- `fluidguiding` — fluid guiding berbasis gaussian blur dan ADMM.
-- `implicitdensityprojection` — proyeksi densitas implisit.
-- `kepsilon` — turbulensi k-epsilon.
-- `extforces` — gaya luar yang diterapkan ke fluida.
-- `initplugins` — inisialisasi awal: noise, bentuk, level set awal.
-- `noisefield` — wavelet noise.
-- `waveletturbulence` — turbulensi wavelet pada grid.
-- `vortexsheet` — vortex sheet untuk permukaan fluida tipis.
-- `vortexplugins` — plugin untuk vortex sheet dan pusaran.
+| Module | What it does |
+| --- | --- |
+| `fire` | Fuel burning, diffusion, and flames |
+| `waves` | Wave simulation (wave equation) |
+| `surfaceturbulence` | Turbulence on fluid surfaces |
+| `fluidguiding` | Fluid guiding using Gaussian blur and ADMM |
+| `implicitdensityprojection` | Implicit density projection |
+| `kepsilon` | k-epsilon turbulence model |
+| `extforces` | External forces applied to the fluid |
+| `initplugins` | Initial noise, shapes, and level sets |
+| `noisefield` | Wavelet noise |
+| `waveletturbulence` | Wavelet turbulence on grids |
+| `vortexsheet` | Vortex sheets for thin fluid surfaces |
+| `vortexplugins` | Plugins for vortex sheets and swirls |
 
-**Gambar & konversi array**
+#### Images & array conversion
 
-- `simpleimage` — baca/tulis gambar PPM dan proyeksinya ke grid.
-- `numpyconvert` — menyalin antara array bertipe dan grid/pdata.
-- `tfplugins` — akses buffer data fitur sebagai slice.
+| Module | What it does |
+| --- | --- |
+| `simpleimage` | PPM image read/write and projection onto grids |
+| `numpyconvert` | Copying between typed arrays and grids/particle data |
+| `tfplugins` | Access to feature data buffers as slices |
 
-**File I/O**
+#### File I/O
 
-- `fileio` — header format Uni (grid/mesh/partikel), pembaca ukuran
-  file `.uni`, dan helper gzip.
-- `iogrids` — simpan/baca grid: Uni, Raw, Vol, Txt, Numpy (`.npy`/`.npz`),
-  termasuk Grid4d Uni/Raw dan baca per-slice.
-- `iomeshes` — simpan/baca mesh Obj/Bobj dan mesh-data Uni.
-- `ioparticles` — simpan/baca partikel dan particle-data Uni.
-- `fileio_vdb` — stub OpenVDB: selalu error, format ini tidak
-  didukung core library ini.
+| Module | What it does |
+| --- | --- |
+| `fileio` | Format headers for Uni files (grid/mesh/particles), Uni size reader, gzip helper |
+| `iogrids` | Grid save/read: Uni, Raw, Vol, Txt, Numpy (`.npy`/`.npz`), incl. Grid4d Uni/Raw and per-slice reads |
+| `iomeshes` | Mesh save/read: Obj/Bobj text and binary, mesh-data Uni |
+| `ioparticles` | Particle and particle-data save/read (Uni) |
+| `fileio_vdb` | OpenVDB stub: always returns an error; this format is not supported by the core library |
 
-### Lainnya
+### Other files
 
-- `docs/REMAINING.md` — catatan keputusan desain, batasan yang
-  disengaja (tanpa GUI dan tanpa binding Python di core), dan
-  status pengerjaan.
-- `Cargo.toml` — definisi paket; satu-satunya dependensi adalah
-  `flate2` untuk gzip.
-- `LICENSE` — lisensi Apache-2.0.
+| Path | Contents |
+| --- | --- |
+| `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
+| `Cargo.toml` | Package definition; the only dependency is `flate2` (gzip) |
+| `LICENSE` | Apache-2.0 license text |
 
 ## Build & test
 
@@ -105,8 +114,8 @@ Satu file per topik. Berikut fungsinya, dikelompokkan:
 cargo test
 ```
 
-Membutuhkan Rust stable.
+Requires a stable Rust toolchain.
 
-## Lisensi
+## License
 
-Apache-2.0 — lihat [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).
