@@ -34,11 +34,11 @@ def draw_slice(canvas, grid, size, particles=None):
     ch = max(1, canvas.winfo_height() // size[1])
     for j in range(size[1]):
         for i in range(size[0]):
-            canvas.create_rectangle(i * cw, j * ch, (i + 1) * cw, (j + 1) * ch, fill=slice_color(grid.get(i, j, kz)), outline="")
+            canvas.create_rectangle(i * cw, (size[1] - 1 - j) * ch, (i + 1) * cw, (size[1] - j) * ch, fill=slice_color(grid.get(i, j, kz)), outline="")
     if particles:
         for px, py, _pz in particles:
             x = px * cw
-            y = py * ch
+            y = (size[1] - py) * ch
             r = 6
             canvas.create_oval(x - r, y - r, x + r, y + r, fill="#ff4040", outline="#ffffff")
 
