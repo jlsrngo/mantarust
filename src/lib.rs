@@ -23,6 +23,7 @@ pub mod fileio;
 pub mod iogrids;
 pub mod iomeshes;
 pub mod ioparticles;
+pub mod fileio_vdb;
 pub mod implicitdensityprojection;
 pub mod initplugins;
 pub mod grid;
