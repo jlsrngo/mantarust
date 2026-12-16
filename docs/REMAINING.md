@@ -287,3 +287,53 @@ secara eksplisit dan mengujinya.
 4. GUI: DIPILIH tanpa viewer di core (headless).
 5. Binding Python: DIPILIH stub permanen di core; PyO3 = proyek terpisah
    bila kelak diputuskan.
+
+## Audit perilaku vs upstream — penyamaan jalur sukses
+
+Audit statis per fungsi terhadap upstream, dengan perbaikan berikut:
+
+- DDF2 (readGridUni): kini melewati flag bytes (1 byte/elemen, sesuai
+  gzseek upstream) dan memeriksa bytesPerElement*elements == cell size.
+  Sebelumnya port tidak melakukan skip — bug port, kini terutup fixture.
+- getUniFileSize: file hilang / ID tak dikenal menghasilkan info
+  "0,0,0" (preset t dari pemanggil dipertahankan dan ikut ditulis bila
+  > 0), persis upstream; header terpotong setelah ID valid menghasilkan
+  Err (assertMsg upstream). Signature kini mengembalikan Result.
+- readGridUni MNT3: cek bytesPerElement ditambahkan; MNT1: cek gridType
+  persis (bukan unify), keduanya sesuai assert upstream.
+- Txt: urutan loop FOR_IJK upstream (k, j, i), koordinat via Display
+  Vec3i "[i,j,k]", nilai Real diformat %g C++ (helper format_f32_g di
+  src/fileio.rs), nilai Vec3 via Display/toString upstream.
+- Obj: nilai yang ditulis memakai format %g yang sama; reader memakai
+  semantik token-stream operator>> upstream (argumen boleh lintas baris,
+  sisa baris terakhir yang terpakai dibuang).
+- getNpzFileSize: bug upstream (guard #if terbalik sehingga no-op pada
+  build zlib default) kini direplikasi persis dan didokumentasikan di
+  kode; jalur baca .npy/.npz yang bekerja tetap readGridNumpy.
+- Ditambahkan yang sebelumnya belum ada: quantizeReal/quantizeGrid/
+  quantizeGridVec3, printUniFileInfoString, dan stub multi-grid
+  (writeGrids*/readGrids*) dengan pesan error upstream verbatim.
+- Level gzip penulis disamakan dengan mode upstream "wb1"
+  (Compression::fast()); safe_gzopen mem-parse digit level dari mode
+  seperti gzopen.
+
+Residu yang secara prinsip tidak bisa byte-identical pada rewrite ini:
+
+- Byte terkompresi .gz berbeda (implementasi deflate zlib vs flate2);
+  isi setelah dekompresi identik.
+- Field info header Uni: upstream mengisi buildInfoString (bergantung
+  pada build), Rust mengisi nol. Semua reader upstream/Rust mengabaikan
+  field ini selain menyalinnya mentah.
+- Metadata container .npz (header direktori zip cnpy vs writer lokal);
+  payload .npy di dalamnya identik.
+- Jalur error: exception/assertMsg C++ dipetakan ke Err; ID tak dikenal
+  pada mdata/pdata/partikel yang oleh upstream diabaikan diam-diam
+  (return sukses) di Rust menghasilkan Err sesuai kriteria step 19.
+- Saat kegagalan baca, upstream dapat meninggalkan objek tujuan terisi
+  sebagian; Rust memeriksa panjang data lebih dulu sehingga objek
+  tujuan tidak berubah.
+
+Catatan verifikasi: perbandingan ini audit kode + fixture byte per
+layout upstream (termasuk fixture DDF2 baru). Eksekusi silang melawan
+binary C++ asli belum dilakukan karena build upstream penuh
+(CMake + preprocessor + toolchain C++) di luar sesi ini.
