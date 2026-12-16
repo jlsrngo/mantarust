@@ -417,6 +417,78 @@ impl WaterPy {
     }
 }
 
+fn sample_density(g: &RealGrid, x: f32, y: f32, z: f32) -> f32 {
+    let (sx, sy, sz) = (g.get_size_x(), g.get_size_y(), g.get_size_z());
+    let fx = (x - 0.5).clamp(0.0, (sx - 1) as f32);
+    let fy = (y - 0.5).clamp(0.0, (sy - 1) as f32);
+    let fz = (z - 0.5).clamp(0.0, (sz - 1) as f32);
+    let i0 = fx.floor() as i32;
+    let j0 = fy.floor() as i32;
+    let k0 = fz.floor() as i32;
+    let i1 = (i0 + 1).min(sx - 1);
+    let j1 = (j0 + 1).min(sy - 1);
+    let k1 = (k0 + 1).min(sz - 1);
+    let tx = fx - i0 as f32;
+    let ty = fy - j0 as f32;
+    let tz = fz - k0 as f32;
+    let c000 = *g.get(i0, j0, k0);
+    let c100 = *g.get(i1, j0, k0);
+    let c010 = *g.get(i0, j1, k0);
+    let c110 = *g.get(i1, j1, k0);
+    let c001 = *g.get(i0, j0, k1);
+    let c101 = *g.get(i1, j0, k1);
+    let c011 = *g.get(i0, j1, k1);
+    let c111 = *g.get(i1, j1, k1);
+    let x00 = c000 + (c100 - c000) * tx;
+    let x10 = c010 + (c110 - c010) * tx;
+    let x01 = c001 + (c101 - c001) * tx;
+    let x11 = c011 + (c111 - c011) * tx;
+    let y0 = x00 + (x10 - x00) * ty;
+    let y1 = x01 + (x11 - x01) * ty;
+    y0 + (y1 - y0) * tz
+}
+
+#[pyfunction(name = "render_smoke_ppm")]
+fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
+    let dims = smoke.dims;
+    let grid = &smoke.density;
+    let steps = 64u32;
+    let step_len = dims.z as f32 / steps as f32;
+    let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
+    out.extend_from_slice(format!("P6\n{} {}\n255\n", width, height).as_bytes());
+    let bg = [26.0f32, 15.0f32, 13.0f32];
+    for py in 0..height {
+        for px in 0..width {
+            let gu = (px as f32 + 0.5) / width as f32 * dims.x as f32;
+            let gv = dims.y as f32 - (py as f32 + 0.5) / height as f32 * dims.y as f32;
+            let mut trans = 1.0f32;
+            let mut acc = 0.0f32;
+            for s in 0..steps {
+                let gz = (s as f32 + 0.5) / steps as f32 * dims.z as f32;
+                let d = sample_density(grid, gu, gv, gz).max(0.0);
+                let tau = d * step_len * 2.2;
+                acc += tau;
+                trans *= (-tau).exp();
+                if trans < 0.01 {
+                    break;
+                }
+            }
+            let shade = 1.0 - (-acc * 0.8).exp();
+            let tint = [
+                110.0 + (255.0 - 110.0) * shade,
+                90.0 + (246.0 - 90.0) * shade,
+                80.0 + (235.0 - 80.0) * shade,
+            ];
+            let alpha = 1.0 - trans;
+            for c in 0..3 {
+                let v = bg[c] * trans + tint[c] * alpha;
+                out.push(v.clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    out
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -431,5 +503,6 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_parts, m)?)?;
     m.add_function(wrap_pyfunction!(uni_file_size, m)?)?;
     m.add_function(wrap_pyfunction!(centroid, m)?)?;
+    m.add_function(wrap_pyfunction!(render_smoke, m)?)?;
     Ok(())
 }
