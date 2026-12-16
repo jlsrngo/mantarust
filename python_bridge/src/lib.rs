@@ -295,7 +295,8 @@ impl SmokePy {
             v.y = v.y.clamp(-8.0, 8.0);
             v.z = v.z.clamp(-8.0, 8.0);
         }
-        let opts = mantarust::pressure::PressureOpts::default();
+        let mut opts = mantarust::pressure::PressureOpts::default();
+        opts.cg_accuracy = 3e-3;
         conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, None, None, None, None, None, None, &mut self.mg))?;
         for v in self.vel.data_mut().iter_mut() {
             v.x = v.x.clamp(-8.0, 8.0);
@@ -487,7 +488,7 @@ fn sample_density(g: &RealGrid, x: f32, y: f32, z: f32) -> f32 {
 fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
     let dims = smoke.dims;
     let grid = &smoke.density;
-    let steps = 48u32;
+    let steps = 40u32;
     let step_len = dims.z as f32 / steps as f32;
     let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
     out.extend_from_slice(format!("P6\n{} {}\n255\n", width, height).as_bytes());
