@@ -92,9 +92,9 @@ fn main() {
     let mut mg: Option<Box<dyn MgPrecondition>> = None;
 
     let mut parts = ParticleSystem::<BasicParticleData>::basic_new();
-    for ox in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
-        for oy in [-1.0f32, 0.0, 1.0] {
-            for oz in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+    for ox in [-2.0f32, 0.0, 2.0] {
+        for oy in [-1.0f32, 1.0] {
+            for oz in [-2.0f32, 0.0, 2.0] {
                 if ox * ox + oy * oy + oz * oz <= 6.0 {
                     parts.add_particle(emitter + Vec3::new(ox, oy, oz));
                 }
@@ -106,7 +106,7 @@ fn main() {
     for frame in 0..frames {
         time += dt;
         let pulse = 0.55 + 0.45 * (time * 1.9).sin();
-        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.04 + 0.20 * pulse, 0.12 + 0.38 * pulse);
+        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
         apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
         let old_vel = vel.clone();
@@ -120,6 +120,7 @@ fn main() {
         advect_semi_lagrange(&flags, &vel, &mut density, 1, 1.0, 1, 2, 1, dt).unwrap();
         advect_semi_lagrange(&flags, &vel, &mut temp, 1, 1.0, 1, 2, 1, dt).unwrap();
         parts.advect_in_grid(&flags, &vel, 0, false, true, false, None, 0, dt).unwrap();
+        parts.add_particle(emitter + Vec3::new((time * 12.9898).sin() * 1.5, 0.5 * (time * 3.1).sin(), (time * 9.7).cos() * 1.5));
         for v in density.data_mut().iter_mut() {
             *v *= 0.995;
         }
