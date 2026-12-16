@@ -1291,6 +1291,46 @@ fn extrapolate_fn(flags: &FlagGridPy, vel: &VecGridPy, vel_dst: &mut VecGridPy, 
     mantarust::advection::extrapolate_vel_convective_bc(&flags.inner, &vel.inner, &mut vel_dst.inner, &vel_prev.inner, dt);
 }
 
+#[pyfunction(name = "set_wall_bcs")]
+fn set_wall_fn(flags: &FlagGridPy, vel: &mut VecGridPy, boundary_width: i32) {
+    mantarust::extforces::set_wall_bcs(&flags.inner, &mut vel.inner, None, None, None, boundary_width);
+}
+
+#[pyfunction(name = "set_open_bound")]
+fn set_open_fn(flags: &mut FlagGridPy, b_width: i32, open_bound: String, ty: i32) -> PyResult<()> {
+    conv(mantarust::extforces::set_open_bound(&mut flags.inner, b_width, &open_bound, ty))
+}
+
+#[pyfunction(name = "set_inflow_bcs")]
+fn set_inflow_fn(vel: &mut VecGridPy, dir: String, value: (f32, f32, f32)) -> PyResult<()> {
+    conv(mantarust::extforces::set_inflow_bcs(&mut vel.inner, &dir, Vec3::new(value.0, value.1, value.2)))
+}
+
+#[pyfunction(name = "add_force_field")]
+fn add_force_fn(flags: &FlagGridPy, vel: &mut VecGridPy, force: &VecGridPy, is_mac: bool) {
+    mantarust::extforces::add_force_field(&flags.inner, &mut vel.inner, &force.inner, None, is_mac);
+}
+
+#[pyfunction(name = "dissolve_smoke")]
+fn dissolve_fn(flags: &FlagGridPy, density: &mut RealGridPy, speed: i32, log_falloff: bool) {
+    mantarust::extforces::dissolve_smoke(&flags.inner, &mut density.inner, None, None, None, None, speed, log_falloff);
+}
+
+#[pyfunction(name = "process_burn")]
+fn process_burn_fn(fuel: &mut RealGridPy, density: &mut RealGridPy, react: &mut RealGridPy, burning_rate: f32, flame_smoke: f32, ignition_temp: f32, max_temp: f32, dt: f32) {
+    mantarust::fire::process_burn(&mut fuel.inner, &mut density.inner, &mut react.inner, None, None, None, None, burning_rate, flame_smoke, ignition_temp, max_temp, dt, Vec3::splat(1.0));
+}
+
+#[pyfunction(name = "update_flame")]
+fn update_flame_fn(react: &RealGridPy, flame: &mut RealGridPy) {
+    mantarust::fire::update_flame(&react.inner, &mut flame.inner);
+}
+
+#[pyfunction(name = "apply_outflow_bc")]
+fn outflow_fn(flags: &FlagGridPy, vel: &mut VecGridPy, vel_prev: &VecGridPy, dt: f32) {
+    mantarust::advection::apply_outflow_bc(&flags.inner, &mut vel.inner, &vel_prev.inner, dt);
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1322,6 +1362,14 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(correct_velocity_fn, m)?)?;
     m.add_function(wrap_pyfunction!(apply_noise_fn, m)?)?;
     m.add_function(wrap_pyfunction!(extrapolate_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(set_wall_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(set_open_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(set_inflow_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(add_force_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(dissolve_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(process_burn_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(update_flame_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(outflow_fn, m)?)?;
     m.add_function(wrap_pyfunction!(create_mesh_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;

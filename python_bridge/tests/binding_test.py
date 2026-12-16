@@ -180,6 +180,27 @@ def main():
     mp.vorticity_confinement(fg1, vg1, 0.05, None)
     mp.correct_velocity(vg1, pres, flags9)
     print("SolverFactory+Plugins ok")
+    mp.set_wall_bcs(fg1, vg1, 1)
+    mp.set_inflow_bcs(vg1, "x", (0.5, 0.0, 0.0))
+    mp.apply_outflow_bc(fg1, vg1, vg1.clone_grid(), 0.1)
+    force = mp.VecGrid.collocated((8, 8, 8), True)
+    force.set_const((0.0, 0.0, 0.0))
+    mp.add_force_field(fg1, vg1, force, False)
+    fuel = mp.RealGrid((5, 5, 5), True)
+    fuel.set_const(1.0)
+    dens5 = mp.RealGrid((5, 5, 5), True)
+    react5 = mp.RealGrid((5, 5, 5), True)
+    heat5 = mp.RealGrid((5, 5, 5), True)
+    heat5.set_const(1.0)
+    for k in range(5):
+        for j in range(5):
+            for i in range(5):
+                react5.set(i, j, k, 1.0)
+    mp.process_burn(fuel, dens5, react5, 0.5, 0.1, 0.0, 1.0, 0.1)
+    flame5 = mp.RealGrid((5, 5, 5), True)
+    mp.update_flame(react5, flame5)
+    mp.dissolve_smoke(flags5, dens5, 10, False)
+    print("Plugins2 ok")
     print("BINDING TEST PASS")
 
 
