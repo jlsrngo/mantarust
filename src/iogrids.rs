@@ -110,6 +110,58 @@ pub fn read_grid_raw<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Txt (writeGridTxt only; upstream has no readGridTxt)
+// ---------------------------------------------------------------------------
+
+/// Value formatting contract for the text format: "i,j,k = v".
+pub trait GridTxtVal: Sized {
+    fn format_value(v: &Self) -> String;
+}
+
+impl GridTxtVal for i32 {
+    fn format_value(v: &Self) -> String { v.to_string() }
+}
+
+impl GridTxtVal for Real {
+    fn format_value(v: &Self) -> String { format!("{}", v) }
+}
+
+impl GridTxtVal for Vec3 {
+    fn format_value(v: &Self) -> String {
+        format!("{}, {}, {}", v.x, v.y, v.z)
+    }
+}
+
+/// Upstream: template<class T> int writeGridTxt(const string& name, Grid<T>* grid);
+pub fn write_grid_txt<T: GridTxtVal>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
+    let sx = grid.get_size_x();
+    let sy = grid.get_size_y();
+    let sz = grid.get_size_z();
+    let file = std::fs::File::create(name)
+        .map_err(|e| Error::new(format!("writeGridTxt: can't create '{}': {}", name, e)))?;
+    let mut ofs = std::io::BufWriter::new(file);
+    for i in 0..sx {
+        for j in 0..sy {
+            for k in 0..sz {
+                let v = grid.get(i, j, k);
+                let coords = format!("{},{},{}", i, j, k);
+                let line = format!("{} = {}", coords, T::format_value(v));
+                writeln!(ofs, "{}", line)
+                    .map_err(|e| Error::new(format!("writeGridTxt: write failed: {}", e)))?;
+            }
+        }
+    }
+    ofs.flush()
+        .map_err(|e| Error::new(format!("writeGridTxt: flush failed: {}", e)))?;
+    Ok(())
+}
+
+/// Upstream: int writeGridsTxt(...) — not supported.
+pub fn write_grids_txt(_name: &str) -> Result<(), Error> {
+    Err(Error::new("writeGridsTxt: writing multiple grids to one .txt file not supported yet"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +218,24 @@ mod tests {
         let mut dst = Grid::<Vec3>::new(size, true);
         read_grid_raw(&path, &mut dst).unwrap();
         assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn write_grid_txt_int() {
+        let size = Vec3i::new(2, 2, 1);
+        let mut src = Grid::<i32>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as i32 - 1;
+        }
+        let path = temp_path("mantarust_grid_txt_int.txt");
+        write_grid_txt(&path, &src).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "0,0,0 = -1");
+        assert_eq!(lines[1], "0,1,0 = 1");
+        assert_eq!(lines[2], "1,0,0 = 0");
+        assert_eq!(lines[3], "1,1,0 = 2");
     }
 
     #[test]
