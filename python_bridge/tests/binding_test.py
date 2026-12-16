@@ -145,6 +145,22 @@ def main():
     mp.map_parts_to_mac(flags5, vel_back, vel_old5, ps2, pv)
     assert abs(vel_back.get_centered(2, 2, 2)[0]) > 0.01, vel_back.get_centered(2, 2, 2)
     print("PData+FLIP ok")
+    phi = mp.RealGrid((9, 9, 9), True)
+    fl9 = mp.FlagGrid((9, 9, 9), True)
+    for k in range(3, 6):
+        for j in range(3, 6):
+            for i in range(3, 6):
+                fl9.set(i, j, k, 1)
+    phi.init_from_flags(fl9, False)
+    assert phi.get(4, 4, 4) < 0.0
+    assert phi.get(0, 0, 0) > 0.0
+    phi.reinit_marching(fl9, 4.0, False, True)
+    assert phi.get(4, 4, 4) < 0.0
+    assert phi.get(6, 4, 4) >= 0.0
+    meshl = mp.Mesh()
+    mp.create_mesh_from_levelset(phi, meshl)
+    assert meshl.num_nodes() > 0 and meshl.num_tris() > 0
+    print("Levelset ok")
     print("BINDING TEST PASS")
 
 

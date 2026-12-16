@@ -61,6 +61,14 @@ impl RealGridPy {
         Ok(())
     }
 
+    fn reinit_marching(&mut self, flags: &FlagGridPy, max_time: f32, ignore_walls: bool, correct_outer: bool) {
+        self.inner.reinit_marching(&flags.inner, max_time, None, ignore_walls, correct_outer, mantarust::grid::cell_type::TYPE_OBSTACLE);
+    }
+
+    fn init_from_flags(&mut self, flags: &FlagGridPy, ignore_walls: bool) {
+        self.inner.init_from_flags(&flags.inner, ignore_walls);
+    }
+
     fn __len__(&self) -> usize {
         self.inner.data().len()
     }
@@ -1224,6 +1232,11 @@ fn map_parts_fn(flags: &FlagGridPy, vel: &mut VecGridPy, vel_old: &mut VecGridPy
     mantarust::flip::map_parts_to_mac(&flags.inner, &mut vel.inner, &mut vel_old.inner, &parts.inner, &part_vel.inner, None, None, 0);
 }
 
+#[pyfunction(name = "create_mesh_from_levelset")]
+fn create_mesh_fn(phi: &RealGridPy, mesh: &mut MeshPy) -> PyResult<()> {
+    conv(mantarust::levelset::create_mesh(&phi.inner, &mut mesh.inner))
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -1250,6 +1263,7 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(add_gravity_fn, m)?)?;
     m.add_function(wrap_pyfunction!(add_buoyancy_fn, m)?)?;
     m.add_function(wrap_pyfunction!(solve_pressure_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(create_mesh_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;
