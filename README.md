@@ -108,7 +108,7 @@ One file per topic:
 | `examples/smoke_scene.rs` | Runnable buoyant smoke plume (buoyancy + curl noise + pressure projection), writes Uni/Numpy files (`cargo run --release --example smoke_scene`) |
 | `python_bridge/` | Separate PyO3 bridge crate (core library untouched): full binding surface (grid/Grid4d/particle-data/mesh/solver classes, solver factory creation, and plugin functions incl. FLIP/APIC transfers, k-epsilon, shapes, implicit density projection), `Smoke`/`Water` demo classes, Tkinter GUIs (`python_bridge/gui.py`, `python_bridge/water_gui.py`), a general viewer (`python_bridge/viewer.py`), an upstream-style scene facade (`python_bridge/manta_scene.py`) and a headless scene runner (`python_bridge/scene_runner.py`). Optional OpenVDB density read/write (pyrite-vdb) behind `--features vdb`. Tested by `python_bridge/tests/binding_test.py` and `python_bridge/tests/smoke_test.py` |
 | `docs/REMAINING.md` | Design decisions, deliberate limitations (no GUI, no Python binding in the core), and work notes |
-| `Cargo.toml` | Package definition; the only default dependency is `flate2` (gzip). Optional features: `parallel` (rayon-based parallel advection), `double-precision` (`Real` becomes `f64`; on-disk formats stay `f32`), and `vdb` (OpenVDB density grid IO via pyrite-vdb) |
+| `Cargo.toml` | Package definition; the only default dependency is `flate2` (gzip). Optional features: `parallel` (rayon-based parallel advection), `double-precision` (`Real` becomes `f64`; Uni/Vol/mesh/particle disk formats stay `f32` like upstream, Raw follows native precision, Numpy writing is unsupported like upstream), and `vdb` (OpenVDB density grid IO via pyrite-vdb) |
 | `LICENSE` | Apache-2.0 license text |
 
 ## Build & test

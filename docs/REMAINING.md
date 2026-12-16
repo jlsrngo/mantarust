@@ -455,7 +455,11 @@ python_bridge/ (PyO3, built separately from the core):
   results are identical to the sequential path; the full test suite
   passes with the feature enabled.
 - double-precision: vectorbase::Real becomes f64. Compute code
-  uses Real throughout; on-disk formats deliberately stay f32
-  (Uni/Raw/Vol/Numpy/mesh/particle payloads cast through f32), so
-  files remain interchangeable with the default build. The full
-  test suite passes with the feature enabled.
+  uses Real throughout. Disk behavior matches the upstream double
+  build exactly (verified against its source): Uni/Vol/mesh/
+  particle payloads stay f32 (bytesPerElement=4, as upstream's
+  gridConvertWrite does), Raw payloads follow native precision
+  (sizeof(T)), and Numpy writing returns upstream's
+  "Double precision not yet supported" error. The full test suite
+  passes with the feature enabled (numpy-writing tests are gated
+  out in this configuration, plus one test asserting the error).

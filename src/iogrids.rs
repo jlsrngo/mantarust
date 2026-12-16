@@ -14,7 +14,10 @@ use std::mem::size_of;
 pub trait GridPayload: Sized {
     fn cell_size() -> usize;
     fn write_cells(cells: &[Self], out: &mut Vec<u8>);
-    fn read_cells(buf: &[u8], n: usize) -> Vec<Self>;
+    fn read_cells(buf: &[u8], n: usize) -> Vec<Self>;    fn native_cell_size() -> usize { Self::cell_size() }
+    fn write_cells_native(cells: &[Self], out: &mut Vec<u8>) { Self::write_cells(cells, out) }
+    fn read_cells_native(buf: &[u8], n: usize) -> Vec<Self> { Self::read_cells(buf, n) }
+
 }
 
 impl GridPayload for i32 {
@@ -36,6 +39,20 @@ impl GridPayload for i32 {
 
 impl GridPayload for Real {
     fn cell_size() -> usize { size_of::<f32>() }
+    fn native_cell_size() -> usize { size_of::<Real>() }
+    fn write_cells_native(cells: &[Self], out: &mut Vec<u8>) {
+        for c in cells {
+            out.extend_from_slice(&c.to_ne_bytes());
+        }
+    }
+    fn read_cells_native(buf: &[u8], n: usize) -> Vec<Self> {
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            let o = i * Self::native_cell_size();
+            v.push(Real::from_ne_bytes(buf[o..o + Self::native_cell_size()].try_into().unwrap()));
+        }
+        v
+    }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             out.extend_from_slice(&(*c as f32).to_ne_bytes());
@@ -53,6 +70,27 @@ impl GridPayload for Real {
 
 impl GridPayload for Vec3 {
     fn cell_size() -> usize { 3 * size_of::<f32>() }
+    fn native_cell_size() -> usize { 3 * size_of::<Real>() }
+    fn write_cells_native(cells: &[Self], out: &mut Vec<u8>) {
+        for c in cells {
+            for s in c.to_array() {
+                out.extend_from_slice(&s.to_ne_bytes());
+            }
+        }
+    }
+    fn read_cells_native(buf: &[u8], n: usize) -> Vec<Self> {
+        let mut v = Vec::with_capacity(n);
+        let cs = Self::native_cell_size();
+        let rs = size_of::<Real>();
+        for i in 0..n {
+            let o = i * cs;
+            let x = Real::from_ne_bytes(buf[o..o + rs].try_into().unwrap());
+            let y = Real::from_ne_bytes(buf[o + rs..o + 2 * rs].try_into().unwrap());
+            let z = Real::from_ne_bytes(buf[o + 2 * rs..o + 3 * rs].try_into().unwrap());
+            v.push(Vec3::new(x, y, z));
+        }
+        v
+    }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
@@ -75,6 +113,28 @@ impl GridPayload for Vec3 {
 
 impl GridPayload for Vec4 {
     fn cell_size() -> usize { 4 * size_of::<f32>() }
+    fn native_cell_size() -> usize { 4 * size_of::<Real>() }
+    fn write_cells_native(cells: &[Self], out: &mut Vec<u8>) {
+        for c in cells {
+            for s in c.to_array() {
+                out.extend_from_slice(&s.to_ne_bytes());
+            }
+        }
+    }
+    fn read_cells_native(buf: &[u8], n: usize) -> Vec<Self> {
+        let mut v = Vec::with_capacity(n);
+        let cs = Self::native_cell_size();
+        let rs = size_of::<Real>();
+        for i in 0..n {
+            let o = i * cs;
+            let x = Real::from_ne_bytes(buf[o..o + rs].try_into().unwrap());
+            let y = Real::from_ne_bytes(buf[o + rs..o + 2 * rs].try_into().unwrap());
+            let z = Real::from_ne_bytes(buf[o + 2 * rs..o + 3 * rs].try_into().unwrap());
+            let t = Real::from_ne_bytes(buf[o + 3 * rs..o + 4 * rs].try_into().unwrap());
+            v.push(Vec4::new(x, y, z, t));
+        }
+        v
+    }
     fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
         for c in cells {
             for s in c.to_array() {
@@ -122,10 +182,27 @@ fn overlay_grid<T: GridPayload>(grid: &mut Grid<T>, payload: &[u8]) {
 }
 
 
+fn overlay_cells_native<T: GridPayload>(cur: &[T], payload: &[u8]) -> Vec<T> {
+    let total = cur.len() * T::native_cell_size();
+    let n = payload.len().min(total);
+    let mut bytes = Vec::with_capacity(total);
+    T::write_cells_native(cur, &mut bytes);
+    if n > 0 {
+        bytes[..n].copy_from_slice(&payload[..n]);
+    }
+    T::read_cells_native(&bytes, cur.len())
+}
+
+fn overlay_grid_native<T: GridPayload>(grid: &mut Grid<T>, payload: &[u8]) {
+    let cells = overlay_cells_native(grid.data(), payload);
+    *grid.data_mut() = cells;
+}
+
+
 pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
     let num = grid.data().len();
-    let mut payload = Vec::with_capacity(num * T::cell_size());
-    T::write_cells(grid.data(), &mut payload);
+    let mut payload = Vec::with_capacity(num * T::native_cell_size());
+    T::write_cells_native(grid.data(), &mut payload);
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeGridRaw: can't create '{}': {}", name, e)))?;
     let mut enc = crate::fileio::gz_encoder(file, flate2::Compression::fast());
@@ -139,9 +216,9 @@ pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), 
 pub fn read_grid_raw<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(), Error> {
     let (buf, stream_ok) = read_gz_available(name, "readGridRaw")?;
     let num = grid.data().len();
-    let expected = num * T::cell_size();
+    let expected = num * T::native_cell_size();
     let available = buf.len().min(expected);
-    overlay_grid(grid, &buf[..available]);
+    overlay_grid_native(grid, &buf[..available]);
     if available < expected || !stream_ok {
         return Err(Error::new(format!("readGridRaw: stream length does not match, {} vs {}", expected, available)));
     }
@@ -953,6 +1030,11 @@ fn load_npy_bytes(name: &str) -> Result<Vec<u8>, Error> {
 }
 
 pub fn write_grid_numpy<T: NumpyCell>(name: &str, grid: &Grid<T>) -> Result<(), Error> {
+    #[cfg(feature = "double-precision")]
+    {
+        let _ = (name, grid);
+        return Err(Error::new("writeGridNumpy: Double precision not yet supported"));
+    }
     let npy = build_npy_bytes(grid);
     let bytes = if npy_is_npz(name) {
         zip_store("arr_0.npy", &npy)
@@ -1192,6 +1274,7 @@ mod tests {
         assert!(read_grid4d_uni(&path, &mut dst).is_err());
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_real_roundtrip_npy_and_size() {
         let size = Vec3i::new(4, 3, 2);
@@ -1215,6 +1298,7 @@ mod tests {
         assert_eq!(info_opt, None);
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_int_roundtrip_npy() {
         let size = Vec3i::new(2, 3, 4);
@@ -1229,6 +1313,7 @@ mod tests {
         assert_eq!(dst.data(), src.data());
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_vec3_roundtrip_npy() {
         let size = Vec3i::new(2, 2, 1);
@@ -1243,6 +1328,7 @@ mod tests {
         assert_eq!(dst.data(), src.data());
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_real_roundtrip_npz() {
         let size = Vec3i::new(3, 2, 2);
@@ -1257,6 +1343,7 @@ mod tests {
         assert_eq!(dst.data(), src.data());
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_wrong_dims_err() {
         let src = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
@@ -1266,6 +1353,7 @@ mod tests {
         assert!(read_grid_numpy(&path, &mut dst).is_err());
     }
 
+    #[cfg(not(feature = "double-precision"))]
     #[test]
     fn numpy_truncated_err() {
         let src = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
@@ -1312,6 +1400,15 @@ mod tests {
         read_grid_uni(&path, &mut dst).unwrap();
         assert_eq!(dst.data()[0], Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(dst.data()[1], Vec3::new(4.0, 5.0, 6.0));
+    }
+
+    #[cfg(feature = "double-precision")]
+    #[test]
+    fn numpy_write_double_unsupported() {
+        let src = Grid::<Real>::new(Vec3i::new(2, 2, 2), true);
+        let path = temp_path("mantarust_double_numpy.npy");
+        let err = write_grid_numpy(&path, &src).unwrap_err();
+        assert!(err.to_string().contains("Double precision not yet supported"));
     }
 
     #[test]
