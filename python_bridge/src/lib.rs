@@ -1,5 +1,7 @@
 use mantarust::grid::cell_type::{TYPE_EMPTY, TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, IntGrid, RealGrid, VecGrid};
+use mantarust::fluidsolver::FluidSolver;
+use mantarust::mesh::{Mesh, Node, Triangle};
 use mantarust::particle::{BasicParticleData, ParticleDataImpl, ParticleSystem};
 use mantarust::conjugategrad::MgPrecondition;
 use mantarust::noisefield::WaveletNoiseField;
@@ -127,6 +129,14 @@ impl FlagGridPy {
             return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
         }
         Ok(*self.inner.get(i, j, k))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, v: i32) -> PyResult<()> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, v);
+        Ok(())
     }
 }
 
@@ -681,6 +691,143 @@ fn render_water(water: &WaterPy, width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+#[pyclass(unsendable, name = "Mesh")]
+struct MeshPy {
+    inner: Mesh,
+}
+
+#[pymethods]
+impl MeshPy {
+    #[new]
+    fn new() -> Self {
+        MeshPy { inner: Mesh::new() }
+    }
+
+    fn add_node(&mut self, pos: (f32, f32, f32)) {
+        self.inner.add_node(Node::new(Vec3::new(pos.0, pos.1, pos.2)));
+    }
+
+    fn add_tri(&mut self, a: i32, b: i32, c: i32) {
+        self.inner.add_tri(Triangle::new(a, b, c));
+    }
+
+    fn num_nodes(&self) -> i32 {
+        self.inner.num_nodes()
+    }
+
+    fn num_tris(&self) -> i32 {
+        self.inner.num_tris()
+    }
+
+    fn node_position(&self, i: usize) -> PyResult<(f32, f32, f32)> {
+        self.inner
+            .nodes
+            .get(i)
+            .map(|n| (n.pos.x, n.pos.y, n.pos.z))
+            .ok_or_else(|| PyErr::new::<PyValueError, _>("node index out of bounds"))
+    }
+
+    fn tri_indices(&self, i: usize) -> PyResult<(i32, i32, i32)> {
+        self.inner
+            .tris
+            .get(i)
+            .map(|t| (t.c[0], t.c[1], t.c[2]))
+            .ok_or_else(|| PyErr::new::<PyValueError, _>("triangle index out of bounds"))
+    }
+
+    fn write_obj(&self, path: String, dx: f32, gs: (i32, i32, i32)) -> PyResult<()> {
+        conv(mantarust::iomeshes::write_obj_file(&path, &self.inner, dx, to_vec3i(gs)))
+    }
+
+    fn write_bobj(&mut self, path: String, dx: f32, gs: (i32, i32, i32)) -> PyResult<()> {
+        conv(mantarust::iomeshes::write_bobj_file(&path, &mut self.inner, dx, to_vec3i(gs)))
+    }
+
+    fn read_obj(&mut self, path: String, append: bool) -> PyResult<()> {
+        conv(mantarust::iomeshes::read_obj_file(&path, &mut self.inner, append))
+    }
+
+    fn read_bobj(&mut self, path: String, append: bool, dx: f32, gs: (i32, i32, i32)) -> PyResult<()> {
+        conv(mantarust::iomeshes::read_bobj_file(&path, &mut self.inner, append, dx, to_vec3i(gs)))
+    }
+}
+
+#[pyclass(unsendable, name = "FluidSolver")]
+struct FluidSolverPy {
+    inner: FluidSolver,
+}
+
+#[pymethods]
+impl FluidSolverPy {
+    #[new]
+    #[pyo3(signature = (dims, dim = 3, fourth_dim = -1))]
+    fn new(dims: (i32, i32, i32), dim: i32, fourth_dim: i32) -> PyResult<Self> {
+        FluidSolver::new(to_vec3i(dims), dim, fourth_dim)
+            .map(|inner| FluidSolverPy { inner })
+            .map_err(|e| PyErr::new::<PyRuntimeError, _>(e.to_string()))
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32) {
+        let s = self.inner.get_grid_size();
+        (s.x, s.y, s.z)
+    }
+
+    #[getter]
+    fn dx(&self) -> f32 {
+        self.inner.get_dx()
+    }
+
+    #[getter]
+    fn time_total(&self) -> f32 {
+        self.inner.get_time()
+    }
+
+    fn step(&mut self) {
+        self.inner.step();
+    }
+}
+
+#[pyclass(name = "NoiseField")]
+struct NoiseFieldPy {
+    inner: WaveletNoiseField,
+}
+
+#[pymethods]
+impl NoiseFieldPy {
+    #[new]
+    #[pyo3(signature = (dims, is_3d = true, seed = 42))]
+    fn new(dims: (i32, i32, i32), is_3d: bool, seed: i32) -> Self {
+        NoiseFieldPy { inner: WaveletNoiseField::new(to_vec3i(dims), is_3d, seed, false) }
+    }
+
+    fn evaluate_curl(&self, pos: (f32, f32, f32), time: f32, dx: f32) -> (f32, f32, f32) {
+        let v = self.inner.evaluate_curl(Vec3::new(pos.0, pos.1, pos.2), time, dx);
+        (v.x, v.y, v.z)
+    }
+
+    fn evaluate(&self, pos: (f32, f32, f32), band: usize, time: f32, dx: f32) -> f32 {
+        self.inner.evaluate(Vec3::new(pos.0, pos.1, pos.2), band, time, dx)
+    }
+}
+
+#[pyfunction(name = "add_gravity")]
+fn add_gravity_fn(flags: &FlagGridPy, vel: &mut VecGridPy, gravity: (f32, f32, f32), dt: f32) {
+    mantarust::extforces::add_gravity_no_scale(&flags.inner, &mut vel.inner, Vec3::new(gravity.0, gravity.1, gravity.2), None, dt);
+}
+
+#[pyfunction(name = "add_buoyancy")]
+fn add_buoyancy_fn(flags: &FlagGridPy, density: &RealGridPy, vel: &mut VecGridPy, gravity: (f32, f32, f32), coefficient: f32, dt: f32) {
+    mantarust::extforces::add_buoyancy(&flags.inner, &density.inner, &mut vel.inner, Vec3::new(gravity.0, gravity.1, gravity.2), coefficient, false, dt);
+}
+
+#[pyfunction(name = "solve_pressure")]
+fn solve_pressure_fn(vel: &mut VecGridPy, pressure: &mut RealGridPy, flags: &FlagGridPy) -> PyResult<()> {
+    let opts = mantarust::pressure::PressureOpts::default();
+    let mut mg = None;
+    conv(mantarust::pressure::solve_pressure(&mut vel.inner, &mut pressure.inner, &flags.inner, &opts, None, None, None, None, None, None, &mut mg))
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -690,6 +837,12 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ParticleSystemPy>()?;
     m.add_class::<SmokePy>()?;
     m.add_class::<WaterPy>()?;
+    m.add_class::<MeshPy>()?;
+    m.add_class::<FluidSolverPy>()?;
+    m.add_class::<NoiseFieldPy>()?;
+    m.add_function(wrap_pyfunction!(add_gravity_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(add_buoyancy_fn, m)?)?;
+    m.add_function(wrap_pyfunction!(solve_pressure_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;

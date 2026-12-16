@@ -1,0 +1,97 @@
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mantarust_py as mp
+
+
+def main():
+    g = mp.IntGrid((4, 3, 2), True)
+    g.set_const(7)
+    assert g.get(1, 2, 1) == 7
+    assert len(g) == 24
+    g.set(0, 0, 0, -3)
+    assert g.get(0, 0, 0) == -3
+    print("IntGrid ok")
+
+    v = mp.VecGrid.collocated((4, 3, 2), True)
+    v.set(1, 1, 1, (1.0, 2.0, 3.0))
+    assert v.get(1, 1, 1) == (1.0, 2.0, 3.0)
+    print("VecGrid collocated ok")
+
+    out = tempfile.mkdtemp(prefix="mantarust_py_binding_")
+    m = mp.Mesh()
+    m.add_node((0.0, 0.0, 0.0))
+    m.add_node((2.0, 0.0, 0.0))
+    m.add_node((0.0, 2.0, 0.0))
+    m.add_tri(0, 1, 2)
+    assert m.num_nodes() == 3 and m.num_tris() == 1
+    assert m.node_position(1) == (2.0, 0.0, 0.0)
+    assert m.tri_indices(0) == (0, 1, 2)
+    obj = os.path.join(out, "tri.obj")
+    m.write_obj(obj, 1.0, (0, 0, 0))
+    m2 = mp.Mesh()
+    m2.read_obj(obj, False)
+    assert m2.num_nodes() == 3 and m2.node_position(2) == (0.0, 2.0, 0.0)
+    bobj = os.path.join(out, "tri.bobj")
+    m.write_bobj(bobj, 0.5, (8, 8, 8))
+    m3 = mp.Mesh()
+    m3.read_bobj(bobj, False, 0.5, (8, 8, 8))
+    assert m3.node_position(1) == (2.0, 0.0, 0.0)
+    assert m3.tri_indices(0) == (0, 1, 2)
+    print("Mesh obj/bobj ok")
+
+    s = mp.FluidSolver((8, 8, 8))
+    assert s.dims == (8, 8, 8)
+    assert abs(s.dx - 0.125) < 1e-6
+    s.step()
+    assert s.time_total >= 0.0
+    print("FluidSolver ok")
+
+    size = (5, 5, 5)
+    flags = mp.FlagGrid(size, True)
+    flags.set_const_fluid()
+    vel = mp.VecGrid(size, True)
+    dens = mp.RealGrid(size, True)
+    dens.set_const(1.0)
+    mp.add_buoyancy(flags, dens, vel, (0.0, -1.0, 0.0), 1.0, 0.1)
+    assert vel.get_centered(2, 2, 2)[1] > 0.0
+    print("buoyancy ok, vel.y center=%.3f" % vel.get_centered(2, 2, 2)[1])
+
+    size9 = (9, 9, 9)
+    flags9 = mp.FlagGrid(size9, True)
+    flags9.set_const_fluid()
+    for k in range(9):
+        for j in range(9):
+            for i in range(9):
+                if i in (0, 8) or j in (0, 8) or k in (0, 8):
+                    flags9.set(i, j, k, 2)
+    vel9 = mp.VecGrid(size9, True)
+    for k in range(9):
+        for j in range(9):
+            for i in range(9):
+                vel9.set(i, j, k, (float(i - 4), 0.0, 0.0))
+    pres = mp.RealGrid(size9, True)
+    mp.solve_pressure(vel9, pres, flags9)
+    pmax = 0.0
+    for k in range(9):
+        for j in range(9):
+            for i in range(9):
+                pmax = max(pmax, abs(pres.get(i, j, k)))
+    assert pmax > 0.0
+    print("pressure ok, max|p|=%.4f" % pmax)
+
+    noise = mp.NoiseField((32, 32, 32), True, 42)
+    c1 = noise.evaluate_curl((16.0, 16.0, 16.0), 0.0, 0.03125)
+    c2 = noise.evaluate_curl((16.0, 16.0, 16.0), 0.0, 0.03125)
+    c3 = noise.evaluate_curl((17.0, 16.0, 16.0), 0.0, 0.03125)
+    assert c1 == c2
+    assert c1 != c3
+    e1 = noise.evaluate((16.0, 16.0, 16.0), 0, 0.0, 0.03125)
+    print("NoiseField ok, curl=%s eval=%.4f" % (c1, e1))
+    print("BINDING TEST PASS")
+
+
+if __name__ == "__main__":
+    main()
