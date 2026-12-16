@@ -201,6 +201,19 @@ def main():
     mp.update_flame(react5, flame5)
     mp.dissolve_smoke(flags5, dens5, 10, False)
     print("Plugins2 ok")
+    try:
+        vg5 = mp.RealGrid((5, 5, 5), True)
+        vg5.set(2, 2, 2, 2.5)
+        vg5.set(3, 2, 2, -1.25)
+        vdbp = os.path.join(out, "density.vdb")
+        mp.write_density_vdb(vdbp, vg5, "density", 0.5)
+        back5 = mp.read_density_vdb(vdbp, (5, 5, 5))
+        assert abs(back5.get(2, 2, 2) - 2.5) < 1e-5, back5.get(2, 2, 2)
+        assert abs(back5.get(3, 2, 2) + 1.25) < 1e-5, back5.get(3, 2, 2)
+        assert back5.get(0, 0, 0) == 0.0
+        print("VDB roundtrip ok")
+    except RuntimeError as ex:
+        print("VDB skipped:", ex)
     print("BINDING TEST PASS")
 
 
