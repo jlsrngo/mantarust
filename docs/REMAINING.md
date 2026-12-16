@@ -1,254 +1,265 @@
-# Dokumentasi Sisa Pekerjaan — Step 19 (fileio, gui, nopython, preprocessor, pwrapper, python)
+# Remaining Work Documentation — Step 19 (fileio, gui, nopython, preprocessor, pwrapper, python)
 
-Snapshot: HEAD `76737b7` (setelah `tfplugins` + `numpyconvert`), `cargo test`: **204 passed**.
-Step 1–18 selesai (termasuk semua 19 file `source/plugin/*`). Dokumen ini
-merinci apa yang tersisa, rencana port/stub per file upstream, dan kriteria
-selesai per topik. **Belum ada item di dokumen ini yang boleh dinyatakan
-selesai sebelum test perilakunya lolos.**
+Snapshot: HEAD `76737b7` (after `tfplugins` + `numpyconvert`), `cargo test`: **204 passed**.
+Steps 1–18 complete (including all 19 `source/plugin/*` files). This document
+details what remains, the port/stub plan per upstream file, and the
+completion criteria per topic. **No item in this document may be declared
+complete before its behavior tests pass.**
 
-## Prinsip pengerjaan (berlaku untuk semua topik sisa)
+## Working principles (apply to all remaining topics)
 
-Urutan sama seperti step 1–18: baca file upstream C++ → port ke modul Rust
-kecil → wiring `src/lib.rs` → test perilaku dengan nilai eksak yang dihitung
-manual dari rumus upstream (bukan smoke test) → `cargo test` penuh hijau →
-commit kecil per topik → push. Bug upstream yang ditemukan saat porting
-dipertahankan apa adanya dan didokumentasikan di doc-comment modul.
+Same order as steps 1–18: read the upstream C++ file → port to a small Rust
+module → wire into `src/lib.rs` → behavior tests with exact values computed
+manually from the upstream formulas (not smoke tests) → full `cargo test`
+green → small commit per topic → push. Upstream bugs found while porting are
+preserved as-is and documented in the module documentation.
 
-## 19A. `source/fileio/mantaio.h` + `ioutil.cpp` — fondasi I/O
+## 19A. `source/fileio/mantaio.h` + `ioutil.cpp` — I/O foundation
 
-Fungsi: deklarasi semua save/load (Obj/Bobj, grid Uni/Raw/Vol/Txt/Numpy,
-grid 4D, partikel/pdata/mdata Uni, OpenVDB), helper `getUniFileSize`, dan
-`safeGzopen` (upstream memakai zlib `gzFile`; file `.uni` terkompresi gzip).
+Functions: declarations of all save/load operations (Obj/Bobj, grid
+Uni/Raw/Vol/Txt/Numpy, 4D grids, particles/pdata/mdata Uni, OpenVDB), the
+`getUniFileSize` helper, and `safeGzopen` (upstream uses zlib `gzFile`;
+`.uni` files are gzip-compressed).
 
-Rencana Rust: modul `src/fileio.rs` (atau folder `src/fileio/`) berisi
-header struct Uni (grid/mesh/particle), pembaca header, dan helper gzip.
-Keputusan terbuka: dependensi gzip — tambahkan crate `flate2` (paling dekat
-dengan zlib upstream) atau tulis jalur uncompressed-only dengan error jelas
-untuk file terkompresi. Rekomendasi: `flate2` + test roundtrip byte-exact
-untuk header dan payload uncompressed, plus roundtrip gzip.
+Rust plan: module `src/fileio.rs` (or a `src/fileio/` folder) containing the
+Uni header structs (grid/mesh/particle), a header reader, and a gzip helper.
+Open decision: gzip dependency — add the `flate2` crate (closest to zlib
+upstream) or write an uncompressed-only path with a clear error for
+compressed files. Recommendation: `flate2` plus byte-exact roundtrip tests
+for headers and uncompressed payloads, plus a gzip roundtrip.
 
-Kriteria selesai: test header dibaca dari fixture tulisan tangan (bytes
-disusun manual di test dari layout upstream) dan roundtrip save→load sama
-persis (nilai + ukuran + tipe).
+Completion criteria: header test read from a hand-written fixture (bytes
+assembled manually in the test from the upstream layout) and save→load
+roundtrip exactly equal (values + sizes + types).
 
-## 19B. `source/fileio/iogrids.cpp` (39 KB) — save/load grid
+## 19B. `source/fileio/iogrids.cpp` (39 KB) — grid save/load
 
-Format & fungsi upstream:
+Upstream formats & functions:
 
-- **Raw**: `writeGridRaw`/`readGridRaw` untuk `Grid<int>`, `Grid<Real>`, `Grid<Vec3>` — dump biner langsung.
-- **Uni**: `writeGridUni`/`readGridUni` (header + payload, gzip) untuk ketiga tipe; multi-grid `writeGridsUni`/`readGridsUni` dispatch via `PbClass` (di Rust: enum kecil `GridFileRef { Real(..), Int(..), Vec3(..) }` atau fungsi per tipe — putuskan saat implementasi, jangan trait-object PbClass).
-- **Vol**: `writeGridVol`/`readGridVol` (spesialisasi `Real` plus generic int/Vec3).
-- **Txt**: `writeGridTxt`/`readGridTxt` (dan varian multi `writeGridsTxt`/`readGridsTxt`).
-- **Numpy**: `writeGridNumpy`/`readGridNumpy` (.npy) — reuse layout slice di `src/numpyconvert.rs`.
-- **Grid4d**: `writeGrid4dUni`/`readGrid4dUni` (termasuk `readTslice`/`slice`/`fileHandle` + `readGrid4dUniCleanup`), `writeGrid4dRaw`/`readGrid4dRaw` untuk int/Real/Vec3/Vec4.
+- **Raw**: `writeGridRaw`/`readGridRaw` for `Grid<int>`, `Grid<Real>`, `Grid<Vec3>` — direct binary dump.
+- **Uni**: `writeGridUni`/`readGridUni` (header + payload, gzip) for all three types; multi-grid `writeGridsUni`/`readGridsUni` dispatch via `PbClass` (in Rust: small enum `GridFileRef { Real(..), Int(..), Vec3(..) }` or per-type functions — decide during implementation, do not model a PbClass trait object).
+- **Vol**: `writeGridVol`/`readGridVol` ( `Real` specialization plus generic int/Vec3).
+- **Txt**: `writeGridTxt`/`readGridTxt` (and multi variants `writeGridsTxt`/`readGridsTxt`).
+- **Numpy**: `writeGridNumpy`/`readGridNumpy` (.npy) — reuse the slice layout in `src/numpyconvert.rs`.
+- **Grid4d**: `writeGrid4dUni`/`readGrid4dUni` (including `readTslice`/`slice`/`fileHandle` + `readGrid4dUniCleanup`), `writeGrid4dRaw`/`readGrid4dRaw` for int/Real/Vec3/Vec4.
 
-Menutup juga deferral lama: I/O di `src/grid.rs` (step 5) dan `src/grid4d.rs`
-(step 7). `printGrid` (debug/gui) tetap terpisah — lihat 19F.
+Also closes old deferrals: I/O in `src/grid.rs` (step 5) and
+`src/grid4d.rs` (step 7). `printGrid` (debug/gui) stays separate — see 19F.
 
-Kriteria selesai per format: roundtrip nilai eksak per tipe (int/Real/Vec3,
-2D & 3D), ukuran/dims terbaca benar lewat `getUniFileSize`, file cacat
-(dims tak cocok, file pendek) menghasilkan `Err` (bukan panic), dan untuk
-Uni/4D satu fixture bytes tulisan-tangan dibaca cocok dengan layout upstream.
+Completion criteria per format: exact-value roundtrip per type
+(int/Real/Vec3, 2D & 3D), sizes/dims read correctly via `getUniFileSize`,
+malformed files (mismatched dims, short file) produce `Err` (not panic),
+and for Uni/4D one hand-written byte fixture reads matching the upstream
+layout.
 
-## 19C. `source/fileio/iomeshes.cpp` (14 KB) — save/load mesh
+## 19C. `source/fileio/iomeshes.cpp` (14 KB) — mesh save/load
 
-Fungsi: `writeObjFile`/`readObjFile` (teks), `writeBobjFile`/`readBobjFile`
-(biner gzip, `UniMeshHeader`), `writeMdataUni`/`readMdataUni` untuk
-`MeshDataImpl<T>`. Detail penting: konversi mdata Real↔double khusus
-(`mdataConvertWrite<double>`, `mdataReadConvert<double>`) — payload di disk
-bisa double/int walau `Real = f32` di memori; pertahankan konversi ini.
+Functions: `writeObjFile`/`readObjFile` (text),
+`writeBobjFile`/`readBobjFile` (binary gzip, `UniMeshHeader`),
+`writeMdataUni`/`readMdataUni` for `MeshDataImpl<T>`. Important detail:
+the special Real↔double mdata conversion
+(`mdataConvertWrite<double>`, `mdataReadConvert<double>`) — the on-disk
+payload may be double/int even though `Real = f32` in memory; keep this
+conversion.
 
-Menutup deferral load/save di `src/mesh.rs` (step 14).
+Closes the load/save deferral in `src/mesh.rs` (step 14).
 
-Kriteria selesai: roundtrip Obj dan Bobj pada mesh kecil (node/segitiga/
-channel/mdata) sama persis (posisi, indeks, flags, nilai mdata), append
-mode `readObjFile(append=true)` benar, dan mdata double→Real terkonversi
-tanpa kehilangan nilai yang representable.
+Completion criteria: Obj and Bobj roundtrip on a small mesh
+(nodes/triangles/channels/mdata) exactly equal (positions, indices,
+flags, mdata values), append mode `readObjFile(append=true)` correct, and
+mdata double→Real converted without losing representable values.
 
-## 19D. `source/fileio/ioparticles.cpp` (11 KB) — save/load partikel
+## 19D. `source/fileio/ioparticles.cpp` (11 KB) — particle save/load
 
-Fungsi: `writeParticlesUni`/`readParticlesUni` (`BasicParticleSystem`,
-header `UniPartHeader`), `writePdataUni`/`readPdataUni` untuk
-`ParticleDataImpl<T>` (spesialisasi konversi double/int sama seperti
-mdata). Menutup deferral save/load di `src/particle.rs` (step 15).
+Functions: `writeParticlesUni`/`readParticlesUni`
+(`BasicParticleSystem`, header `UniPartHeader`),
+`writePdataUni`/`readPdataUni` for `ParticleDataImpl<T>` (double/int
+conversion specializations same as mdata). Closes the save/load deferral
+in `src/particle.rs` (step 15).
 
-Kriteria selesai: roundtrip posisi + flag_status (termasuk partikel
-terhapus/PDELETE dan PNEW) serta pdata Real/Vec3/int sama persis; konversi
-double di disk ↔ f32 di memori terverifikasi untuk nilai uji eksak
-(termasuk nilai di luar rentang f32 yang harus jenuh/terpotong mengikuti
-kast C++ — dokumentasikan hasil ujinya).
+Completion criteria: roundtrip of positions + flag_status (including
+deleted particles/PDELETE and PNEW) and Real/Vec3/int pdata exactly
+equal; on-disk double ↔ in-memory f32 conversion verified for exact test
+values (including values outside f32 range that must saturate/truncate
+following the C++ cast — document the test outcome).
 
-## 19E. `source/fileio/iovdb.cpp` (22 KB) — OpenVDB (stub terdokumentasi)
+## 19E. `source/fileio/iovdb.cpp` (22 KB) — OpenVDB (documented stub)
 
-`writeObjectsVDB`/`readObjectsVDB` dengan flag kompresi
-NONE/ZIP/BLOSC dan presisi half. Ini dependensi C++ eksternal (OpenVDB)
-yang tidak punya padanan sepadan di core Rust port ini.
+`writeObjectsVDB`/`readObjectsVDB` with NONE/ZIP/BLOSC compression flags
+and half precision. This is an external C++ dependency (OpenVDB) with no
+equivalent counterpart in this Rust core port.
 
-Rencana: **stub terdokumentasi** — modul `src/fileio_vdb.rs` dengan fungsi
-ber-`Result` yang selalu `Err(Error::new("OpenVDB not supported ..."))`,
-test assert error tersebut, dan catatan di sini. Port penuh hanya bila
-keputusan produk berubah (misalnya crate OpenVDB opsional di belakang
-feature), yang di luar cakupan port core saat ini.
+Plan: **documented stub** — module `src/fileio_vdb.rs` with `Result`
+functions that always return `Err(Error::new("OpenVDB not supported ..."))`,
+a test asserting that error, and a note here. A full port only if the
+product decision changes (e.g. an optional OpenVDB crate behind a
+feature), which is out of scope for the current core port.
 
-## 19F. `source/gui/*` (Qt/OpenGL) — stub terdokumentasi
+## 19F. `source/gui/*` (Qt/OpenGL) — documented stub
 
-File: `qtmain`, `mainwindow`, `glwidget`, `painter`, `meshpainter`,
-`particlepainter`, `customctrl` (.h/.cpp, total ±80 KB). Ini viewer Qt
-Widgets + OpenGL interaktif, bukan bagian dari solver headless.
+Files: `qtmain`, `mainwindow`, `glwidget`, `painter`, `meshpainter`,
+`particlepainter`, `customctrl` (.h/.cpp, ~80 KB total). This is an
+interactive Qt Widgets + OpenGL viewer, not part of the headless solver.
 
-Rencana: **tidak diporting**. Alasan: mantarust adalah library headless;
-tidak ada padanan Qt/OpenGL yang faithful di Rust core. Jalur visualisasi
-yang sudah ada: export gambar via `src/simpleimage.rs` (PPM/projectImg)
-dan save/load fileio (19B–19D). Bila viewer diinginkan kelak: crate
-terpisah (mis. egui/wgpu) di luar repo ini, mengonsumsi data yang sama.
+Plan: **not ported**. Reason: mantarust is a headless library; there is
+no faithful Qt/OpenGL counterpart in the Rust core. Existing
+visualization paths: image export via `src/simpleimage.rs`
+(PPM/projectImg) and fileio save/load (19B–19D). If a viewer is wanted
+later: a separate crate (e.g. egui/wgpu) outside this repo, consuming
+the same data.
 
-Konsekuensi: callback GUI upstream (`FluidSolver::setGui`, `printGrid`
-viewer) tetap tidak ada padanannya; `printGrid` debug bila diperlukan
-masuk sebagai fungsi teks ke stdout di modul grid, terpisah dari topic ini.
+Consequence: upstream GUI callbacks (`FluidSolver::setGui`, `printGrid`
+viewer) remain without counterparts; a debug `printGrid`, if needed,
+enters as a text-to-stdout function in the grid module, separate from
+this topic.
 
-## 19G. `source/nopython/*` — makro stub non-Python
+## 19G. `source/nopython/*` — non-Python stub macros
 
-File mungil: `manta.h` (mendefinisikan `KERNEL(...)`, `PYTHON(...)`,
-`returns`, `alias` sebagai no-op saat Python dimatikan), `pclass.h/.cpp`
-(PbClass minimal). Di Rust tidak ada lapisan Python sama sekali, jadi
-secara fungsional ini **sudah terwakili** (seluruh port adalah “nopython”).
+Small files: `manta.h` (defines `KERNEL(...)`, `PYTHON(...)`, `returns`,
+`alias` as no-ops when Python is disabled), `pclass.h/.cpp` (minimal
+PbClass). In Rust there is no Python layer at all, so functionally this
+is **already represented** (the entire port is "nopython").
 
-Rencana: cukup dokumentasi ini; bila multi-grid fileio (19B) butuh
-dispatch per tipe, buat enum lokal di modul fileio — bukan meniru PbClass.
-Tidak ada modul baru yang wajib.
+Plan: this documentation is enough; if multi-grid fileio (19B) needs
+per-type dispatch, create a local enum in the fileio module — do not
+imitate PbClass. No new module is required.
 
-## 19H. `source/preprocessor/*` — code generator build-time
+## 19H. `source/preprocessor/*` — build-time code generator
 
-File: `main.cpp`, `tokenize`, `parse`, `merge`, `codegen_kernel`,
-`codegen_python`, `code.cpp/h`, `util` (total ±85 KB). Alat ini memindai
-anotasi `KERNEL(...)`/`PYTHON()` di source C++ dan men-generate kode
-kernel dispatch + glue Python (`pwrapper/registry.cpp` dkk).
+Files: `main.cpp`, `tokenize`, `parse`, `merge`, `codegen_kernel`,
+`codegen_python`, `code.cpp/h`, `util` (~85 KB total). This tool scans
+the `KERNEL(...)`/`PYTHON()` annotations in the C++ sources and
+generates kernel dispatch code + Python glue (`pwrapper/registry.cpp`
+etc.).
 
-Rencana: **tidak diporting sebagai runtime**. Di Rust kernel ditulis
-langsung sebagai fungsi (pola yang sudah dipakai di seluruh port), jadi
-codegen tidak dibutuhkan. Opsional di masa depan: tool audit dev-only
-(mis. `xtask`) yang memindai komentar “Upstream …” untuk memeriksa
-kelengkapan port — nilai gunanya rendah, bukan syarat selesai.
+Plan: **not ported as a runtime**. In Rust, kernels are written directly
+as functions (the pattern used throughout the port), so codegen is not
+needed. Optional in the future: a dev-only audit tool (e.g. `xtask`)
+that scans for port-completeness markers — low value, not a completion
+requirement.
 
-## 19I. `source/pwrapper/*` — binding Python (Python C-API)
+## 19I. `source/pwrapper/*` — Python binding (Python C-API)
 
-File: `registry`, `pconvert`, `pclass`, `pvec3`, `numpyWrap`, `pymain`,
-`manta.h`, `pythonInclude.h` (total ±80 KB). Ini registry kelas PbClass
-dan konversi Python↔C++ yang membuat skrip Python mantaflow bisa jalan.
+Files: `registry`, `pconvert`, `pclass`, `pvec3`, `numpyWrap`, `pymain`,
+`manta.h`, `pythonInclude.h` (~80 KB total). This is the PbClass class
+registry and Python↔C++ conversions that make mantaflow Python scripts
+runnable.
 
-Status di kode Rust saat ini: `FluidSolver::create()` adalah stub yang
-mengembalikan `Err` (`src/fluidsolver.rs`, `create_py_object_stub`),
-dan wrapper Python untuk `TimingData` juga ditunda (`src/timing.rs`).
+Current status in the Rust code: `FluidSolver::create()` is a stub
+returning `Err` (`src/fluidsolver.rs`, `create_py_object_stub`), and the
+Python wrapper for `TimingData` is also deferred (`src/timing.rs`).
 
-Rencana: **stub terdokumentasi dipertahankan**. Binding Python yang
-faithful butuh PyO3 + crate terpisah di luar core; keputusan produk
-diperlukan sebelum dikerjakan. Bila dikerjakan kelak, kriteria selesai:
-skrip Python dapat membuat solver, membuat grid/partikel, memanggil satu
-plugin (mis. `advectSemiLagrange`), dan menjalankan satu frame — diuji
-dari Python sungguhan, bukan hanya unit test Rust.
+Plan: **documented stub kept**. A faithful Python binding needs PyO3
+plus a separate crate outside the core; a product decision is required
+before doing it. If done later, completion criteria: a Python script
+can create a solver, create grids/particles, call one plugin (e.g.
+`advectSemiLagrange`), and run one frame — tested from real Python, not
+just Rust unit tests.
 
-## 19J. `source/python/defines.py` — konstanta skrip
+## 19J. `source/python/defines.py` — script constants
 
-Satu-satunya file di folder ini: konstanta (`TypeFluid=1`, `TypeObstacle=2`,
+The only file in this folder: constants (`TypeFluid=1`, `TypeObstacle=2`,
 `TypeEmpty=4`, `TypeInflow=8`, `TypeOutflow=16`, `TypeStick=64`,
-`TypeReserved=256`, mode integrasi `IntEuler/RK2/RK4`, preconditioner CG,
-flag partikel spray/bubble/foam/tracer, compression VDB). Semuanya sudah
-terwakili sebagai konstanta Rust (`grid::cell_type::*`, konstanta partikel
-di `src/particle.rs`, integrator modes, `PreconditionType`).
+`TypeReserved=256`, integration modes `IntEuler/RK2/RK4`, CG
+preconditioners, particle flags spray/bubble/foam/tracer, VDB
+compression). All are already represented as Rust constants
+(`grid::cell_type::*`, particle constants in `src/particle.rs`,
+integrator modes, `PreconditionType`).
 
-Catatan pemetaan yang wajib diverifikasi bila binding Python dibuat:
-`defines.py` tidak memuat `TypeOpen=32` (ada di Rust `TYPE_OPEN`), dan nama
-preconditioner Python (`PcMIC`, `PcMGDynamic`, `PcMGStatic`) tidak 1:1
-dengan enum C++ `PCNone/PCICP/PCMICP/PCMGP` yang dipakai plugin
-(`preconditioner: i32`). Jangan mengekspos keduanya tanpa tabel mapping
-eksplisit + test nilai.
+Mapping note that must be verified if a Python binding is made:
+`defines.py` does not contain `TypeOpen=32` (present in Rust as
+`TYPE_OPEN`), and the Python preconditioner names (`PcMIC`,
+`PcMGDynamic`, `PcMGStatic`) are not 1:1 with the C++ enum
+`PCNone/PCICP/PCMICP/PCMGP` used by plugins (`preconditioner: i32`).
+Do not expose both without an explicit mapping table + value tests.
 
-## Daftar deferral lama yang ditutup oleh step 19
+## Old deferrals closed by step 19
 
-| Deferral (di kode saat ini) | Lokasi | Topik penutup |
+| Deferral (previous location) | Location | Closed by |
 |---|---|---|
-| Grid save/load + `printGrid` | `src/grid.rs` (step 5) | 19B (printGrid teks opsional terpisah) |
+| Grid save/load + `printGrid` | `src/grid.rs` (step 5) | 19B (optional separate text printGrid) |
 | Grid4d save/load | `src/grid4d.rs` (step 7) | 19B |
 | `Mesh` load/save | `src/mesh.rs` (step 14) | 19C |
-| Partikel + pdata save/load | `src/particle.rs` (step 15) | 19D |
-| `FluidSolver::create()` Python | `src/fluidsolver.rs` (step 12) | 19I (tetap stub) |
-| Wrapper Python `TimingData` | `src/timing.rs` | 19I (tetap stub) |
-| GUI viewer (Qt/OpenGL) | — | 19F (stub/tidak diporting) |
+| Particles + pdata save/load | `src/particle.rs` (step 15) | 19D |
+| `FluidSolver::create()` Python | `src/fluidsolver.rs` (step 12) | 19I (stays a stub) |
+| `TimingData` Python wrapper | `src/timing.rs` | 19I (stays a stub) |
+| GUI viewer (Qt/OpenGL) | — | 19F (stub/not ported) |
 
-## Urutan commit kecil yang disarankan untuk step 19
+## Suggested small-commit order for step 19
 
-1. `fileio`: fondasi `mantaio.h`/`ioutil` (header Uni + `getUniFileSize` + gzip).
-2. `fileio(iogrids)`: Raw, lalu Txt, lalu Vol, lalu Uni, lalu Numpy, lalu Grid4d Uni/Raw (satu commit per format bila besar).
-3. `fileio(iomeshes)`: Obj, lalu Bobj+mdata Uni.
-4. `fileio(ioparticles)`: partikel Uni, lalu pdata Uni.
-5. `fileio(iovdb)`: stub + test error.
-6. `gui`: stub terdokumentasi (modul kecil berisi doc + konstanta bila perlu) atau cukup dokumen ini.
-7. `nopython`: dokumen ini saja (tanpa kode), bila perlu satu commit docs.
-8. `preprocessor`: dokumen ini saja (tanpa kode).
-9. `pwrapper`: pertahankan stub `create()`; hanya naik kelas bila keputusan PyO3 diambil sebagai proyek terpisah.
-10. `python`: tabel mapping konstanta di dokumen ini; implementasi mengikuti keputusan 19I.
+1. `fileio`: `mantaio.h`/`ioutil` foundation (Uni headers + `getUniFileSize` + gzip).
+2. `fileio(iogrids)`: Raw, then Txt, then Vol, then Uni, then Numpy, then Grid4d Uni/Raw (one commit per format if large).
+3. `fileio(iomeshes)`: Obj, then Bobj+mdata Uni.
+4. `fileio(ioparticles)`: particles Uni, then pdata Uni.
+5. `fileio(iovdb)`: stub + error test.
+6. `gui`: documented stub (small module with docs + constants if needed) or just this document.
+7. `nopython`: this document only (no code), one docs commit if needed.
+8. `preprocessor`: this document only (no code).
+9. `pwrapper`: keep the `create()` stub; only upgrade if the PyO3 decision is taken as a separate project.
+10. `python`: constant mapping table in this document; implementation follows the 19I decision.
 
-## Keputusan terbuka (perlu keputusan sebelum implementasi terkait)
+## Open decisions (decision needed before related implementation)
 
-1. gzip: tambah dependensi `flate2` (disarankan) vs uncompressed-only + error.
-2. Multi-grid fileio: enum dispatch lokal vs fungsi per tipe (disarankan enum/fungsi per tipe; jangan tiru `PbClass`).
-3. OpenVDB: stub permanen vs feature opsional berbasis crate eksternal.
-4. GUI: tanpa viewer (disarankan, headless) vs viewer Rust terpisah di luar repo.
-5. Binding Python: stub permanen vs PyO3 sebagai crate/feature terpisah.
+1. gzip: add the `flate2` dependency (recommended) vs uncompressed-only + error.
+2. Multi-grid fileio: local dispatch enum vs per-type functions (recommended enum/per-type functions; do not imitate `PbClass`).
+3. OpenVDB: permanent stub vs optional feature backed by an external crate.
+4. GUI: no viewer (recommended, headless) vs a separate Rust viewer outside the repo.
+5. Python binding: permanent stub vs PyO3 as a separate crate/feature.
 
-## Status step 19 — selesai
+## Step 19 status — complete
 
-19A–19E terimplementasi sebagai commit kecil (cargo test penuh hijau di
-setiap commit):
+19A–19E implemented as small commits (full `cargo test` green at every
+commit):
 
-| Topik | Modul Rust | Commit |
+| Topic | Rust module | Commit |
 |---|---|---|
-| 19A fondasi (UniHeader dkk, getUniFileSize, safeGzopen) | src/fileio.rs | da71c62 |
+| 19A foundation (UniHeader etc., getUniFileSize, safeGzopen) | src/fileio.rs | da71c62 |
 | 19B Raw/Txt/Vol/Uni/Grid4d/Numpy | src/iogrids.rs | e633487, 729384f, 199d849, 9c8166e, d956dae, b998eac |
 | 19C Obj/Bobj/mdata Uni | src/iomeshes.rs | 4f01276 |
-| 19D partikel PB02/pdata PD01 | src/ioparticles.rs | 14e150d |
-| 19E stub OpenVDB | src/fileio_vdb.rs | c6f5da5 |
+| 19D particles PB02/pdata PD01 | src/ioparticles.rs | 14e150d |
+| 19E OpenVDB stub | src/fileio_vdb.rs | c6f5da5 |
 
-Perilaku upstream yang dipertahankan apa adanya (termasuk bug-nya):
+Upstream behavior preserved as-is (including its bugs):
 
-- Obj: penulisan mentransformasi posisi via (pos - gs*0.5)*dx, pembacaan
-  TANPA transform invers (asimetri upstream); normal "vn" dibaca lalu
-  dibuang karena upstream menyalin Node tanpa menyimpan balik. Bobj
-  append = error ("append not yet implemented"), sama seperti upstream.
-- readMdataUni/readPdataUni dengan ID tak dikenal: upstream diam-diam
-  sukses tanpa membaca; di Rust dikembalikan Err (kriteria step 19:
-  file cacat menghasilkan Err).
-- Grid4d Vec4 memakai elementType 2 di Uni (sama seperti Vec3, upstream).
-- Sel mdata/pdata f64 disimpan sebagai f32 di disk. Cast Rust "as"
-  membulatkan ke terdekat dan menjenuhkan nilai di luar rentang f32 ke
-  +/-inf (dan nilai sangat kecil ke 0) — terverifikasi di test saturasi.
+- Obj: writing transforms positions via (pos - gs*0.5)*dx, reading
+  WITHOUT the inverse transform (upstream asymmetry); "vn" normals are
+  read and then discarded because upstream copies the Node without
+  storing it back. Bobj append = error ("append not yet
+  implemented"), same as upstream.
+- Unknown IDs in readMdataUni/readPdataUni: upstream silently succeeds
+  without reading. The Rust port initially returned Err here; after the
+  differential audit below it matches upstream (silent no-op success).
+- Grid4d Vec4 uses elementType 2 in Uni (same as Vec3, upstream).
+- f64 mdata/pdata cells are stored as f32 on disk. The Rust "as" cast
+  rounds to nearest and saturates out-of-f32-range values to +/-inf
+  (and tiny values to 0) — verified in saturation tests.
 
-Disposisi 19F–19I:
+Dispositions 19F–19I:
 
-- 19F GUI: tidak diporting. mantarust tetap library headless; jalur
-  visualisasi yang tersedia: export gambar via src/simpleimage.rs dan
-  save/load fileio (19B–19D). Viewer masa depan = crate terpisah di luar
-  repo ini.
-- 19G nopython: seluruh port Rust memang nopython. Dispatch multi-grid
-  di modul fileio memakai fungsi generik per tipe (trait payload lokal),
-  bukan enum registry ala PbClass.
-- 19H preprocessor: tidak diporting sebagai runtime; kernel ditulis
-  langsung sebagai fungsi Rust di seluruh port (pola existing).
-- 19I pwrapper: stub dipertahankan — FluidSolver::create() mengembalikan
-  Err di src/fluidsolver.rs dan wrapper Python TimingData tetap ditunda
-  di src/timing.rs. Binding Python yang faithful membutuhkan PyO3
-  sebagai crate/proyek terpisah; di luar cakupan core port ini.
+- 19F GUI: not ported. mantarust remains a headless library; available
+  visualization paths: image export via src/simpleimage.rs and
+  fileio save/load (19B–19D). A future viewer = a separate crate
+  outside this repo.
+- 19G nopython: the entire Rust port is nopython. Multi-grid dispatch
+  in the fileio modules uses per-type generic functions (local payload
+  traits), not a PbClass-style registry enum.
+- 19H preprocessor: not ported as a runtime; kernels are written
+  directly as Rust functions throughout the port (existing pattern).
+- 19I pwrapper: stub kept — FluidSolver::create() returns Err in
+  src/fluidsolver.rs and the TimingData Python wrapper stays deferred
+  in src/timing.rs. A faithful Python binding needs PyO3 as a separate
+  crate/project; out of scope for this core port.
 
-### 19J Tabel mapping konstanta defines.py -> Rust
+### 19J Constant mapping table defines.py -> Rust
 
-| defines.py | Nilai | Rust |
+| defines.py | Value | Rust |
 |---|---|---|
 | TypeFluid / FlagFluid | 1 | grid::cell_type::TYPE_FLUID |
 | TypeObstacle / FlagObstacle | 2 | TYPE_OBSTACLE |
 | TypeEmpty / FlagEmpty | 4 | TYPE_EMPTY |
 | TypeInflow / FlagInflow | 8 | TYPE_INFLOW |
 | TypeOutflow / FlagOutflow | 16 | TYPE_OUTFLOW |
-| (tidak ada di defines.py) | — | TYPE_OPEN = 32 (hanya di Rust) |
+| (not in defines.py) | — | TYPE_OPEN = 32 (Rust only) |
 | TypeStick / FlagStick | 64 | TYPE_STICK |
 | TypeReserved / FlagReserved | 256 | TYPE_RESERVED |
 | IntEuler | 0 | integrator::INT_EULER |
@@ -263,103 +274,107 @@ Disposisi 19F–19I:
 | Compression_Blosc | 2 | COMPRESSION_BLOSC |
 | Real = float | — | vectorbase::Real = f32 |
 
-Peringatan preconditioner (wajib diperiksa bila binding Python dibuat):
-nilai numeriknya sama, tetapi nama Python tidak 1:1 dengan enum C++ yang
-dipakai plugin (field preconditioner: i32, enum Rust PreconditionType di
-src/conjugategrad.rs memakai nama C++):
+Preconditioner warning (must be checked if a Python binding is made):
+the numeric values are the same, but the Python names are not 1:1 with
+the C++ enum used by plugins (field preconditioner: i32, Rust enum
+PreconditionType in src/conjugategrad.rs uses the C++ names):
 
-| defines.py | Nilai | Enum C++ pada nilai yang sama |
+| defines.py | Value | C++ enum at the same value |
 |---|---|---|
 | PcNone | 0 | PCNone |
-| PcMIC | 1 | PCICP (bukan PCMICP!) |
+| PcMIC | 1 | PCICP (not PCMICP!) |
 | PcMGDynamic | 2 | PCMICP |
 | PcMGStatic | 3 | PCMGP |
 
-Skrip Python yang meneruskan PcMIC (=1) akan memilih PCICP di C++/Rust.
-Jangan mengekspos nama-nama Pc* ke API Python tanpa menerjemahkan nilai
-secara eksplisit dan mengujinya.
+A Python script passing PcMIC (=1) selects PCICP in C++/Rust. Do not
+expose the Pc* names to a Python API without explicitly translating
+the values and testing them.
 
-### Keputusan terbuka — resolved
+### Open decisions — resolved
 
-1. gzip: DIPILIH crate flate2 (dipakai semua modul fileio).
-2. Multi-grid fileio: DIPILIH fungsi generik per tipe; PbClass tidak ditiru.
-3. OpenVDB: DIPILIH stub permanen (19E), sampai keputusan produk berubah.
-4. GUI: DIPILIH tanpa viewer di core (headless).
-5. Binding Python: DIPILIH stub permanen di core; PyO3 = proyek terpisah
-   bila kelak diputuskan.
+1. gzip: CHOSE the flate2 crate (used by all fileio modules).
+2. Multi-grid fileio: CHOSE per-type generic functions; PbClass not imitated.
+3. OpenVDB: CHOSE permanent stub (19E), until the product decision changes.
+4. GUI: CHOSE no viewer in the core (headless).
+5. Python binding: CHOSE permanent stub in the core; PyO3 = separate
+   project if ever decided.
 
-## Audit perilaku vs upstream — penyamaan jalur sukses
+## Behavior audit vs upstream — success-path alignment
 
-Audit statis per fungsi terhadap upstream, dengan perbaikan berikut:
+Static per-function audit against upstream, with these fixes:
 
-- DDF2 (readGridUni): kini melewati flag bytes (1 byte/elemen, sesuai
-  gzseek upstream) dan memeriksa bytesPerElement*elements == cell size.
-  Sebelumnya port tidak melakukan skip — bug port, kini terutup fixture.
-- getUniFileSize: file hilang / ID tak dikenal menghasilkan info
-  "0,0,0" (preset t dari pemanggil dipertahankan dan ikut ditulis bila
-  > 0), persis upstream; header terpotong setelah ID valid menghasilkan
-  Err (assertMsg upstream). Signature kini mengembalikan Result.
-- readGridUni MNT3: cek bytesPerElement ditambahkan; MNT1: cek gridType
-  persis (bukan unify), keduanya sesuai assert upstream.
-- Txt: upstream writeGridTxt punya bug missing-braces — return 0
-  tanpa kurung kurawal di bawah if (!ofs.good()), sehingga selalu
-  gagal tanpa menulis apa pun (file dibuat kosong lalu return 0).
-  Port Rust mereplikasi bug ini persis; formatter %g tetap dipakai
-  jalur Obj yang memang hidup.
-- Obj: nilai yang ditulis memakai format %g yang sama; reader memakai
-  semantik token-stream operator>> upstream (argumen boleh lintas baris,
-  sisa baris terakhir yang terpakai dibuang).
-- getNpzFileSize: bug upstream (guard #if terbalik sehingga no-op pada
-  build zlib default) kini direplikasi persis dan didokumentasikan di
-  kode; jalur baca .npy/.npz yang bekerja tetap readGridNumpy.
-- Ditambahkan yang sebelumnya belum ada: quantizeReal/quantizeGrid/
-  quantizeGridVec3, printUniFileInfoString, dan stub multi-grid
-  (writeGrids*/readGrids*) dengan pesan error upstream verbatim.
-- Level gzip penulis disamakan dengan mode upstream "wb1"
-  (Compression::fast()); safe_gzopen mem-parse digit level dari mode
-  seperti gzopen.
+- DDF2 (readGridUni): now skips the flag bytes (1 byte/element, per
+  upstream gzseek) and checks bytesPerElement*elements == cell size.
+  The port previously did not skip — a port bug, now covered by a fixture.
+- getUniFileSize: missing file / unknown ID produce info "0,0,0"
+  (a caller's preset t is preserved and appended when > 0), exactly
+  like upstream; a truncated header after a valid ID produces Err
+  (upstream assertMsg). The signature now returns Result.
+- readGridUni MNT3: bytesPerElement check added; MNT1: exact gridType
+  check (not unify), both per upstream asserts.
+- Txt: upstream writeGridTxt has a missing-braces bug — return 0
+  without braces under if (!ofs.good()), so it always fails without
+  writing anything (the file is created empty, then return 0).
+  The Rust port replicates this bug exactly; the %g formatter remains
+  used by the live Obj path.
+- Obj: written values use the same %g format; the reader uses upstream
+  operator>> token-stream semantics (arguments may span lines; the
+  rest of the last consumed line is discarded).
+- getNpzFileSize: the upstream bug (inverted #if guard making it a
+  no-op in the default zlib build) is now replicated exactly and
+  documented in code; the working .npy/.npz read path remains
+  readGridNumpy.
+- Added previously missing pieces: quantizeReal/quantizeGrid/
+  quantizeGridVec3, printUniFileInfoString, and multi-grid stubs
+  (writeGrids*/readGrids*) with verbatim upstream error messages.
+- Writer gzip level aligned with upstream mode "wb1"
+  (Compression::fast()); safe_gzopen parses the level digit from the
+  mode like gzopen.
 
-- Reader biner meniru semantik gzread upstream: payload pendek
-  mengisi sebagian buffer tujuan (termasuk sel parsial terakhir)
-  dengan urutan assert yang sama (resize mdata/pdata/partikel
-  terjadi sebelum assert tipe; Uni/Grid4d tanpa assert jumlah byte
-  sesudah baca sehingga tetap sukses; Raw/Vol/mdata/pdata/partikel
-  assert sesudah isi parsial). ID tak dikenal: mdata/pdata/
-  partikel/Grid4d = sukses diam-diam tanpa perubahan; Grid3d = Err
-  (errMsg upstream). Stream gzip terpotong/rusak dilaporkan lewat
-  kegagalan gzclose sesudah pengisian parsial.
-- Normal mesh bit-exact: bobot 1/(l0*l2) pada computeVertexNormals
-  dihitung double lalu per komponen di-cast (operator* skalar
-  bertemplat S2 di vectorbase.h), dan normalize memakai reciprocal
-  double yang di-cast ke float (operator*= bertipe float) —
-  diverifikasi bit-per-bit melawan binary upstream.
+- Binary readers mimic upstream gzread semantics: a short payload
+  partially fills the destination buffer (including a partial final
+  cell) with the same assert order (mdata/pdata/particle resize
+  happens before the type asserts; Uni/Grid4d have no byte-count
+  assert after reading and stay successful; Raw/Vol/mdata/pdata/
+  particles assert after the partial fill). Unknown IDs:
+  mdata/pdata/particles/Grid4d = silent success without changes;
+  3D grids = Err (upstream errMsg). Truncated/corrupt gzip streams
+  are reported via gzclose failure after the partial fill.
+- Bit-exact mesh normals: the 1/(l0*l2) weights in
+  computeVertexNormals are computed in double and cast per component
+  (the scalar-templated operator* in vectorbase.h), and normalize
+  uses a double reciprocal cast to float (operator*= takes float) —
+  verified bit-for-bit against the upstream binary.
 
-Residu yang secara prinsip tidak bisa byte-identical pada rewrite ini:
+Residuals that cannot be byte-identical in principle in this rewrite:
 
-- Byte terkompresi .gz berbeda (implementasi deflate zlib vs flate2);
-  isi setelah dekompresi identik.
-- Field info header Uni: upstream mengisi buildInfoString (bergantung
-  pada build), Rust mengisi nol. Semua reader upstream/Rust mengabaikan
-  field ini selain menyalinnya mentah.
-- Metadata container .npz (header direktori zip cnpy vs writer lokal);
-  payload .npy di dalamnya identik.
-- Penulis .npy cnpy upstream korup untuk semua tipe (descr '?104',
-  payload ditulis dengan stride 104 byte/elemen melewati data —
-  garbage heap yang tidak deterministik antar-run). File hasil
-  tulisan Rust benar ('<f4'/'<i4') dan dapat dibaca kedua sisi;
-  file hasil tulisan C++ ditolak kedua reader dengan keadaan
-  target yang sama. Menyalin writer korup ini tidak bermakna
-  karena outputnya sendiri tidak deterministik.
-- Jalur error yang tersisa sebagai perbedaan representasi: teks
-  pesan exception/assertMsg C++ (berisi file:line upstream) vs
-  pesan Err Rust; kategori gagal dan keadaan objek akhir sama.
+- Compressed .gz bytes differ (zlib vs flate2 deflate implementations);
+  the decompressed content is identical.
+- Uni header info field: upstream fills buildInfoString (build
+  dependent), Rust fills zeros. All upstream/Rust readers ignore this
+  field beyond copying it raw. The MD01 dimX/dimY/dimZ fields are
+  uninitialized garbage upstream (nondeterministic) and likewise
+  ignored by all readers.
+- .npz container metadata (cnpy zip directory header vs local writer);
+  the .npy payload inside is identical.
+- The upstream cnpy .npy writer is corrupt for every type (descr
+  '?104', payload written with a 104-byte-per-element stride past the
+  data — nondeterministic heap garbage between runs). Files written
+  by Rust are correct ('<f4'/'<i4') and readable by both sides; files
+  written by C++ are rejected by both readers with the same target
+  state. Copying the corrupt writer is meaningless because its own
+  output is nondeterministic.
+- Remaining error-path representation difference: C++ exception /
+  assert message text (with upstream file:line) vs Rust Err messages;
+  failure category and final object state match.
 
-Verifikasi diferensial (dilakukan): upstream dibangun (VS2022,
-Release, NOPYTHON, presisi float) dan dibandingkan melalui harness
-gen/readall/readbad/info pada korpus kecil yang sama — hasil akhir
-0 kegagalan: dump nilai bit-exact sama dua arah (C++ menulis, Rust
-membaca, dan sebaliknya), 30 kasus file-cacat sama kategori dan
-keadaan akhirnya (termasuk fill parsial dan efek resize), info
-header sama, payload terdekompresi sama, Obj/Vol/Txt byte sama.
-Harness diferensial tidak masuk repo (butuh library C++ upstream
-untuk di-build); metodologi dan hasil diringkas di sini.
+Differential verification (done): upstream built (VS2022, Release,
+NOPYTHON, float precision) and compared through gen/readall/readbad/info
+harnesses on the same small corpus — final result 0 failures:
+bit-exact value dumps equal in both directions (C++ writes, Rust
+reads, and vice versa), 30 malformed-file cases equal in category and
+final state (including partial fills and resize effects), header info
+equal, decompressed payloads equal, Obj/Vol/Txt bytes equal.
+The differential harness is not part of the repo (it needs the
+upstream C++ library built); methodology and results are summarized
+here.

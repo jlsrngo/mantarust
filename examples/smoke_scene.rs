@@ -62,20 +62,20 @@ fn main() {
     parts.add_particle(Vec3::new(8.0, 11.0, 6.0));
 
     let (m0, cx0, cy0, cz0) = centroid(&density);
-    println!("awal: massa={:.3} pusat=({:.2}, {:.2}, {:.2})", m0, cx0, cy0, cz0);
+    println!("start: mass={:.3} center=({:.2}, {:.2}, {:.2})", m0, cx0, cy0, cz0);
 
     for step in 0..steps {
         advect_semi_lagrange(&flags, &vel, &mut density, 1, 1.0, 1, 2, 1, dt).unwrap();
         parts.advect_in_grid(&flags, &vel, 0, false, true, false, None, 0, dt).unwrap();
         let (m, cx, cy, cz) = centroid(&density);
-        println!("langkah {}: massa={:.3} pusat=({:.2}, {:.2}, {:.2})", step + 1, m, cx, cy, cz);
+        println!("step {}: mass={:.3} center=({:.2}, {:.2}, {:.2})", step + 1, m, cx, cy, cz);
     }
 
-    let out = std::env::temp_dir().join("mantarust_contoh");
+    let out = std::env::temp_dir().join("mantarust_example");
     std::fs::create_dir_all(&out).unwrap();
-    let uni = out.join("densitas.uni");
-    let npy = out.join("densitas.npy");
-    let puni = out.join("partikel.uni");
+    let uni = out.join("density.uni");
+    let npy = out.join("density.npy");
+    let puni = out.join("particles.uni");
     write_grid_uni(uni.to_str().unwrap(), &density).unwrap();
     write_grid_numpy(npy.to_str().unwrap(), &density).unwrap();
     write_particles_uni(puni.to_str().unwrap(), &parts, size).unwrap();
@@ -86,9 +86,9 @@ fn main() {
     let mut t: Option<i32> = None;
     let mut info: Option<String> = None;
     get_uni_file_size(uni.to_str().unwrap(), &mut x, &mut y, &mut z, &mut t, &mut info).unwrap();
-    println!("file densitas: {}x{}x{} ({})", x, y, z, info.as_deref().unwrap_or(""));
+    println!("density file: {}x{}x{} ({})", x, y, z, info.as_deref().unwrap_or(""));
     for (i, p) in parts.data.iter().enumerate() {
-        println!("partikel {}: posisi=({:.2}, {:.2}, {:.2}) flag={}", i, p.pos.x, p.pos.y, p.pos.z, p.flag);
+        println!("particle {}: position=({:.2}, {:.2}, {:.2}) flag={}", i, p.pos.x, p.pos.y, p.pos.z, p.flag);
     }
-    println!("hasil ditulis ke {}", out.display());
+    println!("written to {}", out.display());
 }
