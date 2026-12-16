@@ -836,7 +836,7 @@ fn zip_store(entry_name: &str, payload: &[u8]) -> Vec<u8> {
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_u16(&mut out, 0x0021);
+    push_u16(&mut out, 0);
     push_u32(&mut out, crc);
     push_u32(&mut out, size);
     push_u32(&mut out, size);
@@ -852,7 +852,7 @@ fn zip_store(entry_name: &str, payload: &[u8]) -> Vec<u8> {
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_u16(&mut out, 0x0021);
+    push_u16(&mut out, 0);
     push_u32(&mut out, crc);
     push_u32(&mut out, size);
     push_u32(&mut out, size);
