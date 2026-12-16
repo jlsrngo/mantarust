@@ -54,7 +54,7 @@ fn emit(density: &mut RealGrid, temp: &mut RealGrid, center: Vec3, radius: f32, 
                     continue;
                 }
                 let dc = density.get_mut(i, j, k);
-                *dc = (*dc + amount_density * fall).min(1.5);
+                *dc = (*dc + amount_density * fall).min(1.0);
                 let tc = temp.get_mut(i, j, k);
                 *tc = (*tc + amount_temp * fall).min(1.5);
             }
@@ -96,9 +96,9 @@ fn main() {
     let mut time = 0.0f32;
     for frame in 0..frames {
         time += dt;
-        emit(&mut density, &mut temp, emitter, 3.5, 0.30, 0.45);
+        emit(&mut density, &mut temp, emitter, 2.8, 0.22, 0.45);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
+        apply_simple_noise_vec3(&flags, &mut vel, &noise, 6.0 * dt, Some(&temp), time, dx);
         let old_vel = vel.clone();
         advect_semi_lagrange_mac(&flags, &old_vel, &mut vel, 1, 1.0, 1, 2, 1, dt).unwrap();
         for v in vel.data_mut().iter_mut() {

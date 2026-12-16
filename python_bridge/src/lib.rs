@@ -247,7 +247,7 @@ impl SmokePy {
                         continue;
                     }
                     let dc = self.density.get_mut(i, j, k);
-                    *dc = (*dc + density * fall).min(1.5);
+                    *dc = (*dc + density * fall).min(1.0);
                     let tc = self.temp.get_mut(i, j, k);
                     *tc = (*tc + temp * fall).min(1.5);
                 }
@@ -259,7 +259,7 @@ impl SmokePy {
         self.time += dt;
         let dx = 1.0 / self.dims.max() as f32;
         mantarust::extforces::add_buoyancy(&self.flags, &self.temp, &mut self.vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 3.0 * dt, Some(&self.temp), self.time, dx);
+        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 6.0 * dt, Some(&self.temp), self.time, dx);
         let old_vel = self.vel.clone();
         conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
         for v in self.vel.data_mut().iter_mut() {
@@ -452,7 +452,7 @@ fn sample_density(g: &RealGrid, x: f32, y: f32, z: f32) -> f32 {
 fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
     let dims = smoke.dims;
     let grid = &smoke.density;
-    let steps = 64u32;
+    let steps = 48u32;
     let step_len = dims.z as f32 / steps as f32;
     let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
     out.extend_from_slice(format!("P6\n{} {}\n255\n", width, height).as_bytes());
@@ -462,26 +462,27 @@ fn render_smoke(smoke: &SmokePy, width: u32, height: u32) -> Vec<u8> {
             let gu = (px as f32 + 0.5) / width as f32 * dims.x as f32;
             let gv = dims.y as f32 - (py as f32 + 0.5) / height as f32 * dims.y as f32;
             let mut trans = 1.0f32;
-            let mut acc = 0.0f32;
+            let mut acc_rgb = [0.0f32; 3];
             for s in 0..steps {
                 let gz = (s as f32 + 0.5) / steps as f32 * dims.z as f32;
                 let d = sample_density(grid, gu, gv, gz).max(0.0);
-                let tau = d * step_len * 2.2;
-                acc += tau;
-                trans *= (-tau).exp();
-                if trans < 0.01 {
+                if d <= 0.001 {
+                    continue;
+                }
+                let dl = sample_density(grid, gu + 0.9, gv + 2.4, gz + 0.6).max(0.0);
+                let shade = 0.30 + 0.70 * (-dl * 1.1).exp();
+                let a = 1.0 - (-d * step_len * 0.85).exp();
+                let emit = [225.0 * shade, 208.0 * shade, 188.0 * shade];
+                for c in 0..3 {
+                    acc_rgb[c] += trans * a * emit[c];
+                }
+                trans *= 1.0 - a;
+                if trans < 0.02 {
                     break;
                 }
             }
-            let shade = 1.0 - (-acc * 0.8).exp();
-            let tint = [
-                110.0 + (255.0 - 110.0) * shade,
-                90.0 + (246.0 - 90.0) * shade,
-                80.0 + (235.0 - 80.0) * shade,
-            ];
-            let alpha = 1.0 - trans;
             for c in 0..3 {
-                let v = bg[c] * trans + tint[c] * alpha;
+                let v = bg[c] * trans + acc_rgb[c];
                 out.push(v.clamp(0.0, 255.0) as u8);
             }
         }

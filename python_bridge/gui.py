@@ -10,8 +10,8 @@ SIZE = (32, 44, 22)
 DT = 0.2
 FRAMES = 32
 EMITTER = (16.0, 5.0, 11.0)
-RENDER_W = 384
-RENDER_H = 528
+RENDER_W = 320
+RENDER_H = 440
 
 
 def draw_render(canvas, smoke, size, particles=None):
@@ -48,7 +48,7 @@ def main():
         log.insert("end", "start: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (m0, cx0, cy0, cz0))
         draw_render(canvas, smoke, SIZE, parts.positions())
         for frame in range(FRAMES):
-            smoke.emit(EMITTER, 3.5, 0.30, 0.45)
+            smoke.emit(EMITTER, 2.8, 0.22, 0.45)
             smoke.step(DT)
             parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
             if frame % 8 == 7 or frame == FRAMES - 1:
