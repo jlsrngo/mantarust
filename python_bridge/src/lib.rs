@@ -211,7 +211,7 @@ impl SmokePy {
                 }
             }
         }
-        SmokePy {
+        let mut smoke = SmokePy {
             flags,
             vel: VecGrid::mac_new(size, true),
             density: RealGrid::new(size, true),
@@ -223,7 +223,10 @@ impl SmokePy {
             dims: size,
             wind: VecGrid::mac_new(size, true),
             step_count: 0,
-        }
+        };
+        let dx0 = 1.0 / size.max() as f32;
+        mantarust::waveletturbulence::apply_simple_noise_vec3(&smoke.flags, &mut smoke.vel, &smoke.noise, 0.4, None, 0.0, dx0);
+        smoke
     }
 
     #[getter]

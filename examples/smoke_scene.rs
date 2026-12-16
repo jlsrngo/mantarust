@@ -88,6 +88,7 @@ fn main() {
     let mut temp = RealGrid::new(size, true);
     let mut pressure = RealGrid::new(size, true);
     let noise = WaveletNoiseField::new(size, true, 42, false);
+    apply_simple_noise_vec3(&flags, &mut vel, &noise, 0.4, None, 0.0, dx);
     let opts = PressureOpts::default();
     let mut mg: Option<Box<dyn MgPrecondition>> = None;
 
@@ -96,7 +97,11 @@ fn main() {
         for oy in [-1.0f32, 1.0] {
             for oz in [-2.0f32, 0.0, 2.0] {
                 if ox * ox + oy * oy + oz * oz <= 6.0 {
-                    parts.add_particle(emitter + Vec3::new(ox, oy, oz));
+let h = ((ox * 4.0) as i32 as u32).wrapping_mul(73856093) ^ ((oy * 4.0) as i32 as u32).wrapping_mul(19349663) ^ ((oz * 4.0) as i32 as u32).wrapping_mul(83492791);
+                    let jx = (((h >> 8) & 0xff) as f32 / 255.0 - 0.5) * 1.4;
+                    let jy = (((h >> 16) & 0xff) as f32 / 255.0 - 0.5) * 1.0;
+                    let jz = (((h >> 24) & 0xff) as f32 / 255.0 - 0.5) * 1.4;
+                    parts.add_particle(emitter + Vec3::new(ox + jx, oy + jy, oz + jz));
                 }
             }
         }
@@ -139,7 +144,11 @@ fn main() {
         advect_semi_lagrange(&flags, &vel, &mut density, 1, 1.0, 1, 2, 1, dt).unwrap();
         advect_semi_lagrange(&flags, &vel, &mut temp, 1, 1.0, 1, 2, 1, dt).unwrap();
         parts.advect_in_grid(&flags, &vel, 0, false, true, false, None, 0, dt).unwrap();
-        parts.add_particle(emitter + Vec3::new((time * 12.9898).sin() * 1.5, 0.5 * (time * 3.1).sin(), (time * 9.7).cos() * 1.5));
+        let hh = (frame as u32 + 1).wrapping_mul(2654435761);
+        let jx = (((hh >> 8) & 0xff) as f32 / 255.0 - 0.5) * 3.0;
+        let jy = (((hh >> 16) & 0xff) as f32 / 255.0 - 0.5) * 1.0;
+        let jz = (((hh >> 24) & 0xff) as f32 / 255.0 - 0.5) * 3.0;
+        parts.add_particle(emitter + Vec3::new(1.8 * (time * 0.5).sin() + jx, jy, 1.8 * (time * 0.4).cos() + jz));
         for v in density.data_mut().iter_mut() {
             *v *= 0.995;
         }

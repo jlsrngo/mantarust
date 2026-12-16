@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import math
+import random
 import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,12 +45,13 @@ def main():
 
     def run():
         smoke = mp.Smoke(SIZE)
+        rng = random.Random(777)
         parts = mp.ParticleSystem()
         for ox in (-2.0, 0.0, 2.0):
             for oy in (-1.0, 1.0):
                 for oz in (-2.0, 0.0, 2.0):
                     if ox * ox + oy * oy + oz * oz <= 6.0:
-                        parts.add_particle((EMITTER[0] + ox, EMITTER[1] + oy, EMITTER[2] + oz))
+                        parts.add_particle((EMITTER[0] + ox + rng.uniform(-0.7, 0.7), EMITTER[1] + oy + rng.uniform(-0.5, 0.5), EMITTER[2] + oz + rng.uniform(-0.7, 0.7)))
         for _pre in range(16):
             smoke.emit(EMITTER, 2.8, 0.10, 0.30)
             smoke.step(DT)
@@ -62,7 +64,7 @@ def main():
             ec = (EMITTER[0] + 1.8 * math.sin((frame + 1) * DT * 0.5), EMITTER[1], EMITTER[2] + 1.8 * math.cos((frame + 1) * DT * 0.4))
             smoke.emit(ec, 2.8 * (0.85 + 0.3 * pulse), 0.025 + 0.14 * pulse, 0.12 + 0.38 * pulse)
             smoke.step(DT)
-            parts.add_particle((ec[0] + math.sin(frame * 12.9898) * 1.5, ec[1] + 0.5 * math.sin(frame * 3.1), ec[2] + math.cos(frame * 9.7) * 1.5))
+            parts.add_particle((ec[0] + rng.uniform(-1.5, 1.5), ec[1] + rng.uniform(-0.5, 0.5), ec[2] + rng.uniform(-1.5, 1.5)))
             parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
             if frame % 8 == 7 or frame == FRAMES - 1:
                 m, cx, cy, cz = mp.grid_centroid(smoke.density())
