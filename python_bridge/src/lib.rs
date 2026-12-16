@@ -259,7 +259,7 @@ impl SmokePy {
         self.time += dt;
         let dx = 1.0 / self.dims.max() as f32;
         mantarust::extforces::add_buoyancy(&self.flags, &self.temp, &mut self.vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 6.0 * dt, Some(&self.temp), self.time, dx);
+        mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 3.0 * dt, Some(&self.temp), self.time, dx);
         let old_vel = self.vel.clone();
         conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
         for v in self.vel.data_mut().iter_mut() {

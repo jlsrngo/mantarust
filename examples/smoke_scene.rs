@@ -98,7 +98,7 @@ fn main() {
         time += dt;
         emit(&mut density, &mut temp, emitter, 2.8, 0.22, 0.45);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
-        apply_simple_noise_vec3(&flags, &mut vel, &noise, 6.0 * dt, Some(&temp), time, dx);
+        apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
         let old_vel = vel.clone();
         advect_semi_lagrange_mac(&flags, &old_vel, &mut vel, 1, 1.0, 1, 2, 1, dt).unwrap();
         for v in vel.data_mut().iter_mut() {
