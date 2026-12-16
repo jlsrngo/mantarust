@@ -57,7 +57,8 @@ class Viewer(tk.Tk):
         self.redraw()
 
     def dims(self):
-        return self.source.dims()
+        d = self.source.dims
+        return d() if callable(d) else d
 
     def on_press(self, event):
         self.last_x = event.x
