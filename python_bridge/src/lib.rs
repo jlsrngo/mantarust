@@ -1,6 +1,6 @@
 use mantarust::grid::cell_type::{TYPE_EMPTY, TYPE_FLUID, TYPE_OBSTACLE};
 use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
-use mantarust::particle::{BasicParticleData, ParticleSystem};
+use mantarust::particle::{BasicParticleData, ParticleDataImpl, ParticleSystem};
 use mantarust::conjugategrad::MgPrecondition;
 use mantarust::noisefield::WaveletNoiseField;
 use mantarust::vectorbase::{Vec3, Vec3i};
@@ -334,6 +334,8 @@ struct WaterPy {
     phi: RealGrid,
     pressure: RealGrid,
     parts: ParticleSystem<BasicParticleData>,
+    part_vel: ParticleDataImpl<Vec3>,
+    curv: RealGrid,
     mg: Option<Box<dyn MgPrecondition>>,
     dims: Vec3i,
     step_count: u64,
@@ -392,12 +394,16 @@ impl WaterPy {
                 }
             }
         }
+        let mut part_vel = ParticleDataImpl::<Vec3>::new();
+        part_vel.data.resize(parts.data.len(), Vec3::ZERO);
         WaterPy {
             flags,
             vel: VecGrid::mac_new(size, true),
             phi,
             pressure: RealGrid::new(size, true),
             parts,
+            part_vel,
+            curv: RealGrid::new(size, true),
             mg: None,
             dims: size,
             step_count: 0,
@@ -426,17 +432,30 @@ impl WaterPy {
 
     fn step(&mut self, dt: f32) -> PyResult<()> {
         self.sync_flags();
+        let vel_old = self.vel.clone();
+        mantarust::flip::map_mac_to_parts(&self.flags, &self.vel, &self.parts, &mut self.part_vel, None, 0);
         mantarust::extforces::add_gravity_no_scale(&self.flags, &mut self.vel, Vec3::new(0.0, -9.0, 0.0), None, dt);
         let old_vel = self.vel.clone();
         conv(mantarust::advection::advect_semi_lagrange_mac(&self.flags, &old_vel, &mut self.vel, 1, 1.0, 1, 2, 1, dt))?;
-        let opts = mantarust::pressure::PressureOpts::default();
-        conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, Some(&self.phi), None, None, None, None, None, &mut self.mg))?;
+        mantarust::flip::get_curvature(&mut self.curv, &self.phi, 1.0);
+        let mut opts = mantarust::pressure::PressureOpts::default();
+        opts.surf_tens = 0.2;
+        conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, Some(&self.phi), None, None, None, Some(&self.curv), None, &mut self.mg))?;
+        mantarust::flip::flip_velocity_update(&self.flags, &self.vel, &vel_old, &self.parts, &mut self.part_vel, 0.9, None, 0);
+        for (p, pv) in self.parts.data.iter_mut().zip(self.part_vel.data.iter()) {
+            let np = p.pos + *pv * dt;
+            let (ii, jj, kk) = (np.x as i32, np.y as i32, np.z as i32);
+            if ii >= 0 && jj >= 0 && kk >= 0 && ii < self.dims.x && jj < self.dims.y && kk < self.dims.z && !self.flags.is_obstacle(ii, jj, kk) {
+                p.pos = np;
+            }
+        }
+        let mut vel_old2 = vel_old;
+        mantarust::flip::map_parts_to_mac(&self.flags, &mut self.vel, &mut vel_old2, &self.parts, &self.part_vel, None, None, 0);
         conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.phi, 2, 1.0, 1, 2, 1, dt))?;
         self.step_count += 1;
         if self.step_count % 4 == 0 {
             self.phi.reinit_marching(&self.flags, 4.0, None, false, true, TYPE_OBSTACLE);
         }
-        conv(self.parts.advect_in_grid(&self.flags, &self.vel, 0, false, true, false, None, 0, dt))?;
         Ok(())
     }
 
@@ -543,6 +562,43 @@ fn blend_density(a: &RealGridPy, b: &RealGridPy, alpha: f32) -> RealGridPy {
     RealGridPy { inner: out }
 }
 
+#[pyfunction(name = "render_water_ppm")]
+fn render_water(water: &WaterPy, width: u32, height: u32) -> Vec<u8> {
+    let grid = &water.phi;
+    let dims = water.dims;
+    let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
+    out.extend_from_slice(format!("P6\n{} {}\n255\n", width, height).as_bytes());
+    let gz = dims.z as f32 * 0.5;
+    for py in 0..height {
+        for px in 0..width {
+            let gu = (px as f32 + 0.5) / width as f32 * dims.x as f32;
+            let gv = dims.y as f32 - (py as f32 + 0.5) / height as f32 * dims.y as f32;
+            let v = sample_density(grid, gu, gv, gz);
+            let rgb = if v >= 0.0 {
+                [10.0f32, 13.0, 20.0]
+            } else {
+                let d = (-v / 7.0).clamp(0.0, 1.0);
+                let mut c = [
+                    110.0 + (8.0 - 110.0) * d,
+                    200.0 + (52.0 - 200.0) * d,
+                    255.0 + (110.0 - 255.0) * d,
+                ];
+                if v > -0.8 {
+                    let f = (1.0 + v / 0.8) * 0.55;
+                    for cc in c.iter_mut() {
+                        *cc += (255.0 - *cc) * f;
+                    }
+                }
+                c
+            };
+            for col in rgb {
+                out.push(col.clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    out
+}
+
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
@@ -551,6 +607,7 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ParticleSystemPy>()?;
     m.add_class::<SmokePy>()?;
     m.add_class::<WaterPy>()?;
+    m.add_function(wrap_pyfunction!(render_water, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;
     m.add_function(wrap_pyfunction!(write_numpy, m)?)?;
