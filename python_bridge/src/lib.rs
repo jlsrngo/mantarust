@@ -72,6 +72,22 @@ impl RealGridPy {
     fn __len__(&self) -> usize {
         self.inner.data().len()
     }
+
+    fn write_uni(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid_uni(&path, &self.inner))
+    }
+
+    fn read_uni(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid_uni(&path, &mut self.inner))
+    }
+
+    fn write_numpy(&self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::write_grid_numpy(&path, &self.inner))
+    }
+
+    fn read_numpy(&mut self, path: String) -> PyResult<()> {
+        conv(mantarust::iogrids::read_grid_numpy(&path, &mut self.inner))
+    }
 }
 
 #[pyclass(name = "IntGrid")]

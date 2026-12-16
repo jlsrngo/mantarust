@@ -214,6 +214,20 @@ def main():
         print("VDB roundtrip ok")
     except RuntimeError as ex:
         print("VDB skipped:", ex)
+    rgm = mp.RealGrid((4, 4, 4), True)
+    rgm.set_const(0.75)
+    rgm.set(1, 2, 3, -1.5)
+    rgu = os.path.join(out, "rg_methods.uni")
+    rgm.write_uni(rgu)
+    rgm2 = mp.RealGrid((4, 4, 4), True)
+    rgm2.read_uni(rgu)
+    assert abs(rgm2.get(1, 2, 3) + 1.5) < 1e-6 and abs(rgm2.get(0, 0, 0) - 0.75) < 1e-6
+    rgn = os.path.join(out, "rg_methods.npy")
+    rgm.write_numpy(rgn)
+    rgm3 = mp.RealGrid((4, 4, 4), True)
+    rgm3.read_numpy(rgn)
+    assert abs(rgm3.get(1, 2, 3) + 1.5) < 1e-6
+    print("RealGrid IO methods ok")
     print("BINDING TEST PASS")
 
 
