@@ -1,5 +1,5 @@
 use mantarust::grid::cell_type::{TYPE_EMPTY, TYPE_FLUID, TYPE_OBSTACLE};
-use mantarust::grid::{FlagGrid, RealGrid, VecGrid};
+use mantarust::grid::{FlagGrid, IntGrid, RealGrid, VecGrid};
 use mantarust::particle::{BasicParticleData, ParticleDataImpl, ParticleSystem};
 use mantarust::conjugategrad::MgPrecondition;
 use mantarust::noisefield::WaveletNoiseField;
@@ -62,6 +62,49 @@ impl RealGridPy {
     }
 }
 
+#[pyclass(name = "IntGrid")]
+struct IntGridPy {
+    inner: IntGrid,
+}
+
+#[pymethods]
+impl IntGridPy {
+    #[new]
+    #[pyo3(signature = (dims, is_3d = true))]
+    fn new(dims: (i32, i32, i32), is_3d: bool) -> Self {
+        IntGridPy { inner: IntGrid::new(to_vec3i(dims), is_3d) }
+    }
+
+    #[getter]
+    fn dims(&self) -> (i32, i32, i32) {
+        let s = self.inner.get_size();
+        (s.x, s.y, s.z)
+    }
+
+    fn set_const(&mut self, v: i32) {
+        self.inner.set_const(v);
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32) -> PyResult<i32> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok(*self.inner.get(i, j, k))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, v: i32) -> PyResult<()> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, v);
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.data().len()
+    }
+}
+
 #[pyclass(name = "FlagGrid")]
 struct FlagGridPy {
     inner: FlagGrid,
@@ -77,6 +120,13 @@ impl FlagGridPy {
 
     fn set_const_fluid(&mut self) {
         self.inner.set_const(TYPE_FLUID);
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32) -> PyResult<i32> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        Ok(*self.inner.get(i, j, k))
     }
 }
 
@@ -95,6 +145,28 @@ impl VecGridPy {
 
     fn set_const(&mut self, v: (f32, f32, f32)) {
         self.inner.set_const(Vec3::new(v.0, v.1, v.2));
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (dims, is_3d = true))]
+    fn collocated(dims: (i32, i32, i32), is_3d: bool) -> Self {
+        VecGridPy { inner: VecGrid::new(to_vec3i(dims), is_3d) }
+    }
+
+    fn get(&self, i: i32, j: i32, k: i32) -> PyResult<(f32, f32, f32)> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        let v = self.inner.get(i, j, k);
+        Ok((v.x, v.y, v.z))
+    }
+
+    fn set(&mut self, i: i32, j: i32, k: i32, v: (f32, f32, f32)) -> PyResult<()> {
+        if !in_bounds(self.inner.get_size(), i, j, k) {
+            return Err(PyErr::new::<PyValueError, _>("index out of bounds"));
+        }
+        self.inner.set(i, j, k, Vec3::new(v.0, v.1, v.2));
+        Ok(())
     }
 
     fn get_centered(&self, i: i32, j: i32, k: i32) -> (f32, f32, f32) {
@@ -612,6 +684,7 @@ fn render_water(water: &WaterPy, width: u32, height: u32) -> Vec<u8> {
 #[pymodule]
 fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RealGridPy>()?;
+    m.add_class::<IntGridPy>()?;
     m.add_class::<FlagGridPy>()?;
     m.add_class::<VecGridPy>()?;
     m.add_class::<ParticleSystemPy>()?;
