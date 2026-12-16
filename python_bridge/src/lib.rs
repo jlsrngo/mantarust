@@ -737,6 +737,98 @@ fn render_water(water: &WaterPy, width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+fn rot_yaw_pitch(v: Vec3, yaw: f32, pitch: f32) -> Vec3 {
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let x1 = v.x * cy + v.z * sy;
+    let z1 = -v.x * sy + v.z * cy;
+    let y2 = v.y * cp - z1 * sp;
+    let z2 = v.y * sp + z1 * cp;
+    Vec3::new(x1, y2, z2)
+}
+
+fn raymarch_cam<F: Fn(Vec3) -> f32>(dims: Vec3i, width: u32, height: u32, yaw: f32, pitch: f32, zoom: f32, pan_x: f32, pan_y: f32, bg: [f32; 3], tint: [f32; 3], sample: F) -> Vec<u8> {
+    let center = Vec3::new(dims.x as f32 * 0.5, dims.y as f32 * 0.5, dims.z as f32 * 0.5);
+    let maxdim = (dims.x.max(dims.y).max(dims.z)) as f32;
+    let fwd = rot_yaw_pitch(Vec3::new(0.0, 0.0, 1.0), yaw, pitch);
+    let dist = 1.7 * maxdim;
+    let eye = center - fwd * dist;
+    let focal = 1.15 / zoom.max(0.05);
+    let aspect = width as f32 / height.max(1) as f32;
+    let steps = 72u32;
+    let t0 = (dist - 1.05 * maxdim).max(0.0);
+    let t1 = dist + 1.05 * maxdim;
+    let step_len = (t1 - t0) / steps as f32;
+    let mut out: Vec<u8> = Vec::with_capacity(16 + (width * height * 3) as usize);
+    out.extend_from_slice(format!("P6\n{} {}\n255\n", width, height).as_bytes());
+    for py in 0..height {
+        for px in 0..width {
+            let u = ((px as f32 + 0.5) / width as f32 * 2.0 - 1.0 + pan_x) * aspect * focal;
+            let v = (1.0 - (py as f32 + 0.5) / height as f32 * 2.0 + pan_y) * focal;
+            let dir = rot_yaw_pitch(Vec3::new(u, v, 1.0), yaw, pitch);
+            let dir = dir / dir_norm(dir);
+            let mut trans = 1.0f32;
+            let mut acc_rgb = [0.0f32; 3];
+            for s in 0..steps {
+                let p = eye + dir * (t0 + (s as f32 + 0.5) * step_len);
+                let d = sample(p).max(0.0);
+                if d <= 0.001 {
+                    continue;
+                }
+                let dl = sample(p - fwd * 1.8).max(0.0);
+                let shade = 0.32 + 0.68 * (-dl * 1.1).exp();
+                let a = 1.0 - (-d * step_len * 0.85).exp();
+                for c in 0..3 {
+                    acc_rgb[c] += trans * a * tint[c] * shade;
+                }
+                trans *= 1.0 - a;
+                if trans < 0.02 {
+                    break;
+                }
+            }
+            for c in 0..3 {
+                let v = bg[c] * trans + acc_rgb[c];
+                out.push(v.clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    out
+}
+
+fn dir_norm(v: Vec3) -> f32 {
+    (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+}
+
+fn inside_dims(p: Vec3, dims: Vec3i) -> bool {
+    p.x >= 0.0 && p.y >= 0.0 && p.z >= 0.0 && p.x <= dims.x as f32 && p.y <= dims.y as f32 && p.z <= dims.z as f32
+}
+
+#[pyfunction(name = "render_smoke_ppm_cam")]
+fn render_smoke_cam(smoke: &SmokePy, width: u32, height: u32, yaw: f32, pitch: f32, zoom: f32, pan_x: f32, pan_y: f32) -> Vec<u8> {
+    let dims = smoke.dims;
+    let grid = &smoke.density;
+    raymarch_cam(dims, width, height, yaw, pitch, zoom, pan_x, pan_y, [26.0, 15.0, 13.0], [225.0, 208.0, 188.0], |p| {
+        if inside_dims(p, dims) { sample_density(grid, p.x, p.y, p.z).max(0.0) } else { 0.0 }
+    })
+}
+
+#[pyfunction(name = "render_density_ppm_cam")]
+fn render_density_cam(grid: &RealGridPy, width: u32, height: u32, yaw: f32, pitch: f32, zoom: f32, pan_x: f32, pan_y: f32) -> Vec<u8> {
+    let dims = grid.inner.get_size();
+    raymarch_cam(dims, width, height, yaw, pitch, zoom, pan_x, pan_y, [26.0, 15.0, 13.0], [225.0, 208.0, 188.0], |p| {
+        if inside_dims(p, dims) { sample_density(&grid.inner, p.x, p.y, p.z).max(0.0) } else { 0.0 }
+    })
+}
+
+#[pyfunction(name = "render_water_ppm_cam")]
+fn render_water_cam(water: &WaterPy, width: u32, height: u32, yaw: f32, pitch: f32, zoom: f32, pan_x: f32, pan_y: f32) -> Vec<u8> {
+    let dims = water.dims;
+    let grid = &water.phi;
+    raymarch_cam(dims, width, height, yaw, pitch, zoom, pan_x, pan_y, [10.0, 13.0, 20.0], [90.0, 170.0, 235.0], |p| {
+        if inside_dims(p, dims) { (-sample_density(grid, p.x, p.y, p.z)).clamp(0.0, 1.0) * 1.4 } else { 0.0 }
+    })
+}
+
 #[pyclass(unsendable, name = "Mesh")]
 struct MeshPy {
     inner: Mesh,
@@ -1571,6 +1663,9 @@ fn mantarust_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RandomStreamPy>()?;
     m.add_function(wrap_pyfunction!(create_mesh_fn, m)?)?;
     m.add_function(wrap_pyfunction!(render_water, m)?)?;
+    m.add_function(wrap_pyfunction!(render_smoke_cam, m)?)?;
+    m.add_function(wrap_pyfunction!(render_density_cam, m)?)?;
+    m.add_function(wrap_pyfunction!(render_water_cam, m)?)?;
     m.add_function(wrap_pyfunction!(advect_density, m)?)?;
     m.add_function(wrap_pyfunction!(write_uni, m)?)?;
     m.add_function(wrap_pyfunction!(write_numpy, m)?)?;
