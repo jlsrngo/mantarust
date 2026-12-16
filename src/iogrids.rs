@@ -333,6 +333,119 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Vol (writeGridVol / readGridVol for Grid<Real>)
+// ---------------------------------------------------------------------------
+
+fn le_f32_at(b: &[u8], off: usize) -> Real {
+    Real::from_ne_bytes(b[off..off + 4].try_into().unwrap())
+}
+
+/// Upstream volHeader (iogrids.cpp, writeGridVol<Real>).
+#[repr(C)]
+struct VolHeader {
+    id: [u8; 3],
+    version: u8,
+    encoding: i32,
+    dim_x: i32,
+    dim_y: i32,
+    dim_z: i32,
+    channels: i32,
+    bbox_min: [Real; 3],
+    bbox_max: [Real; 3],
+}
+
+impl VolHeader {
+    fn new(dim_x: i32, dim_y: i32, dim_z: i32) -> Self {
+        VolHeader {
+            id: *b"VOL",
+            version: 3,
+            encoding: 1,
+            dim_x,
+            dim_y,
+            dim_z,
+            channels: 1,
+            bbox_min: [-0.5, -0.5, -0.5],
+            bbox_max: [0.5, 0.5, 0.5],
+        }
+    }
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(size_of::<VolHeader>());
+        v.extend_from_slice(&self.id);
+        v.push(self.version);
+        v.extend_from_slice(&self.encoding.to_ne_bytes());
+        v.extend_from_slice(&self.dim_x.to_ne_bytes());
+        v.extend_from_slice(&self.dim_y.to_ne_bytes());
+        v.extend_from_slice(&self.dim_z.to_ne_bytes());
+        v.extend_from_slice(&self.channels.to_ne_bytes());
+        for s in self.bbox_min.iter() {
+            v.extend_from_slice(&s.to_ne_bytes());
+        }
+        for s in self.bbox_max.iter() {
+            v.extend_from_slice(&s.to_ne_bytes());
+        }
+        v
+    }
+    fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < size_of::<VolHeader>() {
+            return Err(Error::new("VolHeader: not enough bytes"));
+        }
+        let b = &bytes[..size_of::<VolHeader>()];
+        Ok(VolHeader {
+            id: [b[0], b[1], b[2]],
+            version: b[3],
+            encoding: i32::from_ne_bytes(b[4..8].try_into().unwrap()),
+            dim_x: i32::from_ne_bytes(b[8..12].try_into().unwrap()),
+            dim_y: i32::from_ne_bytes(b[12..16].try_into().unwrap()),
+            dim_z: i32::from_ne_bytes(b[16..20].try_into().unwrap()),
+            channels: i32::from_ne_bytes(b[20..24].try_into().unwrap()),
+            bbox_min: [le_f32_at(b, 24), le_f32_at(b, 28), le_f32_at(b, 32)],
+            bbox_max: [le_f32_at(b, 36), le_f32_at(b, 40), le_f32_at(b, 44)],
+        })
+    }
+}
+
+/// Upstream: template<> int writeGridVol<Real>(const string& name, Grid<Real>* grid);
+pub fn write_grid_vol(name: &str, grid: &Grid<Real>) -> Result<(), Error> {
+    let mut data = VolHeader::new(grid.get_size_x(), grid.get_size_y(), grid.get_size_z()).to_bytes();
+    let mut payload = Vec::new();
+    GridPayload::write_cells(grid.data(), &mut payload);
+    data.extend_from_slice(&payload);
+    let mut file = std::fs::File::create(name)
+        .map_err(|e| Error::new(format!("writeGridVol: can't create '{}': {}", name, e)))?;
+    file.write_all(&data)
+        .map_err(|e| Error::new(format!("writeGridVol: write failed: {}", e)))?;
+    Ok(())
+}
+
+/// Upstream: template<> int readGridVol<Real>(const string& name, Grid<Real>* grid);
+pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
+    let mut data = Vec::new();
+    let mut file = std::fs::File::open(name)
+        .map_err(|e| Error::new(format!("readGridVol: can't open '{}': {}", name, e)))?;
+    file.read_to_end(&mut data)
+        .map_err(|e| Error::new(format!("readGridVol: can't read '{}': {}", name, e)))?;
+    if data.len() < size_of::<VolHeader>() {
+        return Err(Error::new("readGridVol: file too short for volHeader"));
+    }
+    let h = VolHeader::from_bytes(&data[..size_of::<VolHeader>()])?;
+    if h.dim_x != grid.get_size_x() || h.dim_y != grid.get_size_y() || h.dim_z != grid.get_size_z() {
+        return Err(Error::new(format!("readGridVol: grid dim doesn't match: {} vs {}x{}x{}", h.dim_x, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
+    }
+    let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+    let expected = (num as usize) * size_of::<Real>();
+    if data.len() < size_of::<VolHeader>() + expected {
+        return Err(Error::new(format!("readGridVol: file too short: {} bytes, expected {}", data.len() - size_of::<VolHeader>(), expected)));
+    }
+    let mut cells = Vec::with_capacity(num as usize);
+    for i in 0..num as usize {
+        let o = size_of::<VolHeader>() + i * size_of::<Real>();
+        cells.push(Real::from_ne_bytes(data[o..o + 4].try_into().unwrap()));
+    }
+    *grid.data_mut() = cells;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +527,34 @@ mod tests {
         let mut enc = GzEncoder::new(file, Compression::default());
         enc.write_all(data).unwrap();
         enc.finish().unwrap();
+    }
+
+    #[test]
+    fn vol_real_roundtrip() {
+        let size = Vec3i::new(2, 2, 2);
+        let mut src = Grid::<Real>::new(size, true);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = (idx as Real) * 1.5 - 2.0;
+        }
+        let path = temp_path("mantarust_vol_real.vol");
+        write_grid_vol(&path, &src).unwrap();
+        let mut dst = Grid::<Real>::new(size, true);
+        read_grid_vol(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn vol_truncated_err() {
+        let size = Vec3i::new(2, 2, 2);
+        let src = Grid::<Real>::new(size, true);
+        let data = VolHeader::new(2, 2, 2).to_bytes();
+        // payload truncated (header only)
+        let path = temp_path("mantarust_vol_trunc.vol");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&data).unwrap();
+        let _ = src;
+        let mut dst = Grid::<Real>::new(size, true);
+        assert!(read_grid_vol(&path, &mut dst).is_err());
     }
 
     #[test]
