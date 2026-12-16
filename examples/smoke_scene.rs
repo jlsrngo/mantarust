@@ -127,7 +127,15 @@ fn main() {
             v.y = v.y.clamp(-8.0, 8.0);
             v.z = v.z.clamp(-8.0, 8.0);
         }
+        if (frame + 1) % 16 == 0 {
+            mg = None;
+        }
         solve_pressure(&mut vel, &mut pressure, &flags, &opts, None, None, None, None, None, None, &mut mg).unwrap();
+        for v in vel.data_mut().iter_mut() {
+            v.x = v.x.clamp(-8.0, 8.0);
+            v.y = v.y.clamp(-8.0, 8.0);
+            v.z = v.z.clamp(-8.0, 8.0);
+        }
         advect_semi_lagrange(&flags, &vel, &mut density, 1, 1.0, 1, 2, 1, dt).unwrap();
         advect_semi_lagrange(&flags, &vel, &mut temp, 1, 1.0, 1, 2, 1, dt).unwrap();
         parts.advect_in_grid(&flags, &vel, 0, false, true, false, None, 0, dt).unwrap();

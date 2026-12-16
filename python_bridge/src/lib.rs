@@ -192,6 +192,7 @@ struct SmokePy {
     time: f32,
     dims: Vec3i,
     wind: VecGrid,
+    step_count: u64,
 }
 
 #[pymethods]
@@ -221,6 +222,7 @@ impl SmokePy {
             time: 0.0,
             dims: size,
             wind: VecGrid::mac_new(size, true),
+            step_count: 0,
         }
     }
 
@@ -265,6 +267,10 @@ impl SmokePy {
 
     fn step(&mut self, dt: f32) -> PyResult<()> {
         self.time += dt;
+        self.step_count += 1;
+        if self.step_count % 16 == 0 {
+            self.mg = None;
+        }
         let dx = 1.0 / self.dims.max() as f32;
         mantarust::extforces::add_buoyancy(&self.flags, &self.temp, &mut self.vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
         mantarust::waveletturbulence::apply_simple_noise_vec3(&self.flags, &mut self.vel, &self.noise, 5.0 * dt, Some(&self.temp), self.time, dx);
@@ -288,6 +294,11 @@ impl SmokePy {
         }
         let opts = mantarust::pressure::PressureOpts::default();
         conv(mantarust::pressure::solve_pressure(&mut self.vel, &mut self.pressure, &self.flags, &opts, None, None, None, None, None, None, &mut self.mg))?;
+        for v in self.vel.data_mut().iter_mut() {
+            v.x = v.x.clamp(-8.0, 8.0);
+            v.y = v.y.clamp(-8.0, 8.0);
+            v.z = v.z.clamp(-8.0, 8.0);
+        }
         conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.density, 1, 1.0, 1, 2, 1, dt))?;
         conv(mantarust::advection::advect_semi_lagrange(&self.flags, &self.vel, &mut self.temp, 1, 1.0, 1, 2, 1, dt))?;
         for v in self.density.data_mut().iter_mut() {
