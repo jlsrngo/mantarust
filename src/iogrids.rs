@@ -10,8 +10,8 @@ use crate::general::{Error, MuTime};
 use crate::grid::{Grid, GridType};
 use crate::grid4d::Grid4d;
 use crate::vector4d::Vec4;
-use crate::vectorbase::{Real, Vec3};
-use crate::fileio::{UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
+use crate::vectorbase::{Real, Vec3, Vec3i};
+use crate::fileio::{format_f32_g, get_uni_file_size, UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -114,7 +114,7 @@ pub fn write_grid_raw<T: GridPayload>(name: &str, grid: &Grid<T>) -> Result<(), 
     T::write_cells(grid.data(), &mut payload);
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeGridRaw: can't create '{}': {}", name, e)))?;
-    let mut enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut enc = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     enc.write_all(&payload)
         .map_err(|e| Error::new(format!("writeGridRaw: write failed: {}", e)))?;
     enc.finish()
@@ -154,13 +154,12 @@ impl GridTxtVal for i32 {
 }
 
 impl GridTxtVal for Real {
-    fn format_value(v: &Self) -> String { format!("{}", v) }
+    fn format_value(v: &Self) -> String { format_f32_g(*v) }
 }
 
 impl GridTxtVal for Vec3 {
-    fn format_value(v: &Self) -> String {
-        format!("{}, {}, {}", v.x, v.y, v.z)
-    }
+    // upstream streams Vec3 via operator<< -> toString() ([%+4.6f,...])
+    fn format_value(v: &Self) -> String { format!("{}", v) }
 }
 
 /// Upstream: template<class T> int writeGridTxt(const string& name, Grid<T>* grid);
@@ -171,13 +170,12 @@ pub fn write_grid_txt<T: GridTxtVal>(name: &str, grid: &Grid<T>) -> Result<(), E
     let file = std::fs::File::create(name)
         .map_err(|e| Error::new(format!("writeGridTxt: can't create '{}': {}", name, e)))?;
     let mut ofs = std::io::BufWriter::new(file);
-    for i in 0..sx {
+    // upstream FOR_IJK: k outer, then j, then i (i fastest)
+    for k in 0..sz {
         for j in 0..sy {
-            for k in 0..sz {
+            for i in 0..sx {
                 let v = grid.get(i, j, k);
-                let coords = format!("{},{},{}", i, j, k);
-                let line = format!("{} = {}", coords, T::format_value(v));
-                writeln!(ofs, "{}", line)
+                writeln!(ofs, "{} = {}", Vec3i::new(i, j, k), T::format_value(v))
                     .map_err(|e| Error::new(format!("writeGridTxt: write failed: {}", e)))?;
             }
         }
@@ -186,7 +184,6 @@ pub fn write_grid_txt<T: GridTxtVal>(name: &str, grid: &Grid<T>) -> Result<(), E
         .map_err(|e| Error::new(format!("writeGridTxt: flush failed: {}", e)))?;
     Ok(())
 }
-
 /// Upstream: int writeGridsTxt(...) — not supported.
 pub fn write_grids_txt(_name: &str) -> Result<(), Error> {
     Err(Error::new("writeGridsTxt: writing multiple grids to one .txt file not supported yet"))
@@ -218,7 +215,7 @@ fn grid_element_type(t: i32) -> Option<i32> {
 fn write_gz_file(path: &str, data: &[u8]) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("writeGridUni: can't create '{}': {}", path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::default());
+    let mut enc = GzEncoder::new(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("writeGridUni: write failed: {}", e)))?;
     enc.finish()
@@ -282,6 +279,9 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         if unify_grid_type(h.grid_type) != unify_grid_type(grid.get_grid_type()) {
             return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
         }
+                if h.bytes_per_element as usize != T::cell_size() {
+            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
+        }
         let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
         let expected = (num as usize) * T::cell_size();
         if data.len() < pos + expected {
@@ -318,17 +318,22 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         let cells = T::read_cells(&data[pos..pos + expected], num as usize);
         *grid.data_mut() = cells;
     } else if id == *b"DDF2" {
-        // legacy DDF2
+        // legacy DDF2: header, then one flag byte per element, then data
         if data.len() < pos + size_of::<UniLegacyHeader>() {
             return Err(Error::new("readGridUni: file too short for UniLegacyHeader"));
         }
         let h = UniLegacyHeader::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader>()])?;
         pos += size_of::<UniLegacyHeader>();
         check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
-        if h.bytes_per_element as usize != T::cell_size() {
-            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
+        if h.bytes_per_element as i64 * h.elements as i64 != T::cell_size() as i64 {
+            return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element as i64 * h.elements as i64, T::cell_size())));
         }
-        let num = grid.get_size_x() * grid.get_size_y() * grid.get_size_z();
+        let num = h.dim_x as i64 * h.dim_y as i64 * h.dim_z as i64;
+        if num < 0 {
+            return Err(Error::new("readGridUni: negative grid dim"));
+        }
+        // upstream: gzseek(gzf, numEl, SEEK_CUR) skips the flag bytes
+        pos += num as usize;
         let expected = (num as usize) * T::cell_size();
         if data.len() < pos + expected {
             return Err(Error::new(format!("readGridUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
@@ -343,6 +348,9 @@ pub fn read_grid_uni<T: GridPayload>(name: &str, grid: &mut Grid<T>) -> Result<(
         let h = UniLegacyHeader2::from_bytes(&data[pos..pos + size_of::<UniLegacyHeader2>()])?;
         pos += size_of::<UniLegacyHeader2>();
         check_uni_dims(h.dim_x, h.dim_y, h.dim_z, grid)?;
+        if h.grid_type != grid.get_grid_type() {
+            return Err(Error::new(format!("readGridUni: grid type doesn't match: {} vs {}", h.grid_type, grid.get_grid_type())));
+        }
         if h.bytes_per_element as usize != T::cell_size() {
             return Err(Error::new(format!("readGridUni: grid element size doesn't match: {} vs {}", h.bytes_per_element, T::cell_size())));
         }
@@ -479,7 +487,7 @@ pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::default());
+    let mut enc = GzEncoder::new(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
     enc.finish()
@@ -1098,28 +1106,107 @@ pub fn read_grid_numpy<T: NumpyCell>(name: &str, grid: &mut Grid<T>) -> Result<(
     Ok(())
 }
 
-/// Upstream: void getNpzFileSize(const string& name, int& x, int& y, int& z, int* t, std::string* info);
-pub fn get_npz_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) {
+/// Upstream: void getNpzFileSize(const string& name, int& x, int& y, int& z, int* t = NULL, std::string* info = NULL);
+/// Upstream bug preserved: the body sits under an inverted
+/// "#if NO_ZLIB!=1 ... return" guard, so in the default (zlib) build
+/// upstream returns immediately with x=y=z=0 and t/info untouched.
+/// This Rust port mirrors that behavior exactly (the working
+/// .npy/.npz read path is read_grid_numpy).
+pub fn get_npz_file_size(_name: &str, x: &mut i32, y: &mut i32, z: &mut i32, _t: &mut Option<i32>, _info: &mut Option<String>) {
     *x = 0;
     *y = 0;
     *z = 0;
-    let bytes = match load_npy_bytes(name) {
-        Ok(b) => b,
-        Err(_) => {
-            *info = Some("<file not found>".to_string());
-            return;
-        }
-    };
-    if let Ok(parsed) = parse_npy(&bytes) {
-        if parsed.shape.len() == 4 {
-            *z = parsed.shape[0] as i32;
-            *y = parsed.shape[1] as i32;
-            *x = parsed.shape[2] as i32;
-            if let Some(tv) = t.as_mut() {
-                *tv = 0;
-            }
-            *info = Some(format!("{},{},{}", x, y, z));
-        }
+}
+
+
+// ---------------------------------------------------------------------------
+// Multi-grid stubs (upstream: errMsg "not supported yet")
+// ---------------------------------------------------------------------------
+
+/// Upstream: int writeGridsRaw(...) — not supported.
+pub fn write_grids_raw(_name: &str) -> Result<(), Error> {
+    Err(Error::new("writeGridsRaw: writing multiple grids to one .raw file not supported yet"))
+}
+
+/// Upstream: int readGridsRaw(...) — not supported.
+pub fn read_grids_raw(_name: &str) -> Result<(), Error> {
+    Err(Error::new("readGridsRaw: reading multiple grids from one .raw file not supported yet"))
+}
+
+/// Upstream: int writeGridsUni(...) — not supported.
+pub fn write_grids_uni(_name: &str) -> Result<(), Error> {
+    Err(Error::new("writeGridsUni: writing multiple grids to one .uni file not supported yet"))
+}
+
+/// Upstream: int readGridsUni(...) — not supported.
+pub fn read_grids_uni(_name: &str) -> Result<(), Error> {
+    Err(Error::new("readGridsUni: reading multiple grids from one .uni file not supported yet"))
+}
+
+/// Upstream: int writeGridsVol(...) — not supported.
+pub fn write_grids_vol(_name: &str) -> Result<(), Error> {
+    Err(Error::new("writeGridsVol: writing multiple grids to one .vol file not supported yet"))
+}
+
+/// Upstream: int readGridsVol(...) — not supported.
+pub fn read_grids_vol(_name: &str) -> Result<(), Error> {
+    Err(Error::new("readGridsVol: reading multiple grids from one .vol file not supported yet"))
+}
+
+/// Upstream: int writeGridsNumpy(...) — not supported.
+pub fn write_grids_numpy(_name: &str) -> Result<(), Error> {
+    Err(Error::new("writeGridsNumpy: writing multiple grids to one .npz file not supported yet"))
+}
+
+/// Upstream: int readGridsNumpy(...) — not supported.
+pub fn read_grids_numpy(_name: &str) -> Result<(), Error> {
+    Err(Error::new("readGridsNumpy: reading multiple grids from one .npz file not supported yet"))
+}
+
+/// Upstream: int readGridsTxt(...) — not supported (upstream message
+/// says "writing", preserved verbatim).
+pub fn read_grids_txt(_name: &str) -> Result<(), Error> {
+    Err(Error::new("readGridsTxt: writing multiple grids from one .txt file not supported yet"))
+}
+
+// ---------------------------------------------------------------------------
+// printUniFileInfoString + quantize helpers (iogrids.cpp tail)
+// ---------------------------------------------------------------------------
+
+/// Upstream: PYTHON() void printUniFileInfoString(const string& name).
+/// Port convention (like print_pdata/print_parts): returns the info
+/// string instead of printing via debMsg. Note upstream presets
+/// "<file not found>", but getUniFileSize then overwrites it with
+/// "0,0,0" for a missing file — preserved by the callee's semantics.
+pub fn print_uni_file_info_string(name: &str) -> String {
+    let mut x = -1;
+    let mut y = -1;
+    let mut z = -1;
+    let mut t: Option<i32> = Some(-1);
+    let mut info: Option<String> = Some("<file not found>".to_string());
+    let _ = get_uni_file_size(name, &mut x, &mut y, &mut z, &mut t, &mut info);
+    info.unwrap_or_default()
+}
+
+/// Upstream: void quantizeReal(Real& v, const Real step).
+pub fn quantize_real(v: &mut Real, step: Real) {
+    let q = (*v / step + step * 0.5) as i32;
+    *v = (q as f64 * step as f64) as Real;
+}
+
+/// Upstream: PYTHON() void quantizeGrid(Grid<Real>& grid, Real step).
+pub fn quantize_grid(grid: &mut Grid<Real>, step: Real) {
+    for c in grid.data_mut().iter_mut() {
+        quantize_real(c, step);
+    }
+}
+
+/// Upstream: PYTHON() void quantizeGridVec3(Grid<Vec3>& grid, Real step).
+pub fn quantize_grid_vec3(grid: &mut Grid<Vec3>, step: Real) {
+    for c in grid.data_mut().iter_mut() {
+        quantize_real(&mut c.x, step);
+        quantize_real(&mut c.y, step);
+        quantize_real(&mut c.z, step);
     }
 }
 
@@ -1165,7 +1252,7 @@ mod tests {
         let mut z = 0;
         let mut t_opt: Option<i32> = Some(0);
         let mut info_opt: Option<String> = None;
-        crate::fileio::get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        crate::fileio::get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (2, 2, 2));
         assert_eq!(t_opt, Some(2));
         assert_eq!(info_opt, Some("2,2,2,2".to_string()));
@@ -1266,9 +1353,11 @@ mod tests {
         let mut t_opt: Option<i32> = Some(7);
         let mut info_opt: Option<String> = None;
         get_npz_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
-        assert_eq!((x, y, z), (4, 3, 2));
-        assert_eq!(t_opt, Some(0));
-        assert_eq!(info_opt, Some("4,3,2".to_string()));
+        // upstream bug preserved: inverted #if returns early in the
+        // default (zlib) build; only zeros are written, t/info untouched
+        assert_eq!((x, y, z), (0, 0, 0));
+        assert_eq!(t_opt, Some(7));
+        assert_eq!(info_opt, None);
     }
 
     #[test]
@@ -1335,6 +1424,105 @@ mod tests {
     }
 
     #[test]
+    fn uni_ddf2_fixture_int() {
+        // DDF2 layout: UniLegacyHeader, one flag byte per element, payload
+        let h = UniLegacyHeader::new(2, 2, 1, 1, 1, 0, 4, 4);
+        let mut data = b"DDF2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        data.extend_from_slice(&[9u8, 9, 9, 9]); // flags, skipped
+        let mut payload = Vec::new();
+        GridPayload::write_cells(&[10i32, 20, 30, 40], &mut payload);
+        data.extend_from_slice(&payload);
+        let path = temp_path("mantarust_uni_ddf2_int.gz");
+        write_gz_file(&path, &data);
+        let mut dst = Grid::<i32>::new(Vec3i::new(2, 2, 1), true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), &[10, 20, 30, 40]);
+    }
+
+    #[test]
+    fn uni_ddf2_fixture_vec3() {
+        // Vec3: bytesPerElement=4 (per component), elements=3
+        let h = UniLegacyHeader::new(2, 1, 1, 1, 3, 0, 4, 4);
+        let mut data = b"DDF2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        data.extend_from_slice(&[7u8, 7]); // flags, skipped
+        let mut payload = Vec::new();
+        GridPayload::write_cells(
+            &[Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)],
+            &mut payload,
+        );
+        data.extend_from_slice(&payload);
+        let path = temp_path("mantarust_uni_ddf2_vec3.gz");
+        write_gz_file(&path, &data);
+        let mut dst = Grid::<Vec3>::new(Vec3i::new(2, 1, 1), true);
+        read_grid_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data()[0], Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(dst.data()[1], Vec3::new(4.0, 5.0, 6.0));
+    }
+
+    #[test]
+    fn write_grid_txt_real_and_vec3_formats() {
+        let mut src = Grid::<Real>::new(Vec3i::new(2, 1, 1), true);
+        src.data_mut()[0] = 1.0 / 3.0;
+        src.data_mut()[1] = 1234567.0;
+        let path = temp_path("mantarust_grid_txt_real.txt");
+        write_grid_txt(&path, &src).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines[0], "[0,0,0] = 0.333333");
+        assert_eq!(lines[1], "[1,0,0] = 1.23457e+06");
+        let mut vsrc = Grid::<Vec3>::new(Vec3i::new(1, 1, 1), true);
+        vsrc.data_mut()[0] = Vec3::new(0.5, -1.25, 3.0);
+        let vpath = temp_path("mantarust_grid_txt_vec3.txt");
+        write_grid_txt(&vpath, &vsrc).unwrap();
+        let vcontent = std::fs::read_to_string(&vpath).unwrap();
+        assert_eq!(vcontent.lines().next().unwrap(), "[0,0,0] = [+0.500000,-1.250000,+3.000000]");
+    }
+
+    #[test]
+    fn quantize_exact_values() {
+        let mut v = 1.3f32;
+        quantize_real(&mut v, 0.5);
+        assert_eq!(v, 1.0);
+        let mut v = 1.8f32;
+        quantize_real(&mut v, 0.5);
+        assert_eq!(v, 1.5);
+        let mut v = -1.3f32;
+        quantize_real(&mut v, 0.5);
+        assert_eq!(v, -1.0);
+        let mut g = Grid::<Real>::new(Vec3i::new(2, 1, 1), true);
+        g.data_mut()[0] = 1.3;
+        g.data_mut()[1] = 1.8;
+        quantize_grid(&mut g, 0.5);
+        assert_eq!(g.data(), &[1.0, 1.5]);
+        let mut vg = Grid::<Vec3>::new(Vec3i::new(1, 1, 1), true);
+        vg.data_mut()[0] = Vec3::new(1.3, 1.8, -1.3);
+        quantize_grid_vec3(&mut vg, 0.5);
+        assert_eq!(vg.data()[0], Vec3::new(1.0, 1.5, -1.0));
+    }
+
+    #[test]
+    fn multi_grid_stubs_err() {
+        assert!(write_grids_raw("x.raw").unwrap_err().to_string().contains("not supported yet"));
+        assert!(read_grids_raw("x.raw").unwrap_err().to_string().contains("not supported yet"));
+        assert!(write_grids_uni("x.uni").unwrap_err().to_string().contains("not supported yet"));
+        assert!(read_grids_uni("x.uni").unwrap_err().to_string().contains("not supported yet"));
+        assert!(write_grids_vol("x.vol").unwrap_err().to_string().contains("not supported yet"));
+        assert!(read_grids_vol("x.vol").unwrap_err().to_string().contains("not supported yet"));
+        assert!(write_grids_numpy("x.npz").unwrap_err().to_string().contains("not supported yet"));
+        assert!(read_grids_numpy("x.npz").unwrap_err().to_string().contains("not supported yet"));
+        assert!(write_grids_txt("x.txt").unwrap_err().to_string().contains("not supported yet"));
+        assert!(read_grids_txt("x.txt").unwrap_err().to_string().contains("not supported yet"));
+    }
+
+    #[test]
+    fn print_uni_info_missing_is_zeros() {
+        // upstream overwrites the "<file not found>" preset with "0,0,0"
+        assert_eq!(print_uni_file_info_string("definitely_missing_12345.uni"), "0,0,0");
+    }
+
+    #[test]
     fn raw_int_roundtrip() {
         let size = Vec3i::new(2, 3, 4);
         let mut src = Grid::<i32>::new(size, true);
@@ -1393,15 +1581,15 @@ mod tests {
         let content = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "0,0,0 = -1");
-        assert_eq!(lines[1], "0,1,0 = 1");
-        assert_eq!(lines[2], "1,0,0 = 0");
-        assert_eq!(lines[3], "1,1,0 = 2");
+        assert_eq!(lines[0], "[0,0,0] = -1");
+        assert_eq!(lines[1], "[1,0,0] = 0");
+        assert_eq!(lines[2], "[0,1,0] = 1");
+        assert_eq!(lines[3], "[1,1,0] = 2");
     }
 
     fn write_gz_file(path: &str, data: &[u8]) {
         let file = std::fs::File::create(path).unwrap();
-        let mut enc = GzEncoder::new(file, Compression::default());
+        let mut enc = GzEncoder::new(file, Compression::fast());
         enc.write_all(data).unwrap();
         enc.finish().unwrap();
     }
@@ -1511,7 +1699,7 @@ mod tests {
         let partial = &payload[..payload.len() / 2];
         let path = temp_path("mantarust_raw_trunc.gz");
         let file = std::fs::File::create(&path).unwrap();
-        let mut enc = GzEncoder::new(file, Compression::default());
+        let mut enc = GzEncoder::new(file, Compression::fast());
         enc.write_all(partial).unwrap();
         enc.finish().unwrap();
         let mut dst = Grid::<i32>::new(size, true);

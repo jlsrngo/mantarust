@@ -5,6 +5,7 @@
 //! (upstream uses zlib gzFile; .uni files are gzip compressed).
 
 use crate::general::Error;
+use crate::vectorbase::Real;
 use std::io::{Read as _, Write as _};
 use std::mem::size_of;
 
@@ -23,6 +24,39 @@ fn le_u64(b: &[u8], off: usize) -> u64 {
 
 fn le_array<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
     b[off..off + N].try_into().unwrap()
+}
+
+/// Format an f32 like C++ default ostream formatting (std::defaultfloat,
+/// precision 6 — equivalent to printf "%g" on the promoted double).
+/// Used by the text writers (grid Txt, mesh Obj) to match upstream bytes.
+pub fn format_f32_g(v: Real) -> String {
+    if v.is_nan() {
+        return if v.is_sign_negative() { "-nan".to_string() } else { "nan".to_string() };
+    }
+    if v.is_infinite() {
+        return if v < 0.0 { "-inf".to_string() } else { "inf".to_string() };
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+    }
+    let d = v as f64;
+    // %.5e yields the exponent of the rounded (6 significant digit) value,
+    // which is what %g uses for its fixed/scientific decision.
+    let sci = format!("{:.5e}", d);
+    let (mant_s, exp_s) = sci.split_once('e').unwrap();
+    let exp: i32 = exp_s.parse().unwrap();
+    if exp < -4 || exp >= 6 {
+        let mant = mant_s.trim_end_matches('0').trim_end_matches('.');
+        format!("{}e{:+03}", mant, exp)
+    } else {
+        let decimals = (5 - exp) as usize;
+        let fixed = format!("{:.*}", decimals, d);
+        if fixed.contains('.') {
+            fixed.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            fixed
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -338,65 +372,65 @@ impl UniMeshHeader {
 // ---------------------------------------------------------------------------
 
 /// Upstream: void getUniFileSize(const std::string& name, int& x, int& y, int& z, int* t = NULL, std::string* info = NULL);
-pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) {
+/// Mirrors upstream (iogrids.cpp) exactly: a missing file (safeGzopen
+/// returns null) or an unknown ID leaves (0,0,0) and info "0,0,0" (plus
+/// ",t" when a preset t is > 0); a valid ID with a truncated header hits
+/// upstream's assertMsg, which maps to Err here.
+pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &mut Option<i32>, info: &mut Option<String>) -> Result<(), Error> {
     *x = 0;
     *y = 0;
     *z = 0;
-    let file = match std::fs::File::open(name) {
-        Ok(f) => f,
-        Err(_) => {
-            *info = Some("<file not found>".to_string());
-            return;
+    if let Ok(file) = std::fs::File::open(name) {
+        let mut gz = flate2::read::GzDecoder::new(file);
+        let mut id = [0u8; 4];
+        // upstream gzread(gzf, ID, 4) is unchecked: short reads zero-pad
+        let mut got = 0usize;
+        while got < 4 {
+            match gz.read(&mut id[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(_) => break,
+            }
         }
-    };
-    let mut gz = flate2::read::GzDecoder::new(file);
-    let mut id = [0u8; 4];
-    if gz.read_exact(&mut id).is_err() {
-        return;
-    }
-    if id == *b"MNT2" || id == *b"M4T2" {
-        // legacy v3
-        let mut buf = [0u8; size_of::<UniLegacyHeader3>()];
-        if gz.read_exact(&mut buf).is_err() {
-            return;
-        }
-        match UniLegacyHeader3::from_bytes(&buf) {
-            Ok(h) => {
-                *x = h.dim_x;
-                *y = h.dim_y;
-                *z = h.dim_z;
-                if id == *b"M4T2" {
-                    // legacy v3 with frame index: read the extra int32
-                    let mut tb = [0u8; 4];
-                    if gz.read_exact(&mut tb).is_err() {
-                        return;
-                    }
-                    if let Some(tv) = t.as_mut() {
-                        *tv = i32::from_ne_bytes(tb);
+        if id == *b"MNT2" || id == *b"M4T2" {
+            // legacy v3
+            let mut buf = [0u8; size_of::<UniLegacyHeader3>()];
+            gz.read_exact(&mut buf)
+                .map_err(|_| Error::new("getUniFileSize: can't read file, no header present"))?;
+            let h = UniLegacyHeader3::from_bytes(&buf)?;
+            *x = h.dim_x;
+            *y = h.dim_y;
+            *z = h.dim_z;
+            if id == *b"M4T2" && t.is_some() {
+                // upstream: optionally read fourth dim (unchecked read
+                // into a zero-initialized int, so short reads give 0)
+                let mut tb = [0u8; 4];
+                let mut got = 0usize;
+                while got < 4 {
+                    match gz.read(&mut tb[got..]) {
+                        Ok(0) => break,
+                        Ok(n) => got += n,
+                        Err(_) => break,
                     }
                 }
-            }
-            Err(_) => return,
-        }
-    } else if id == *b"MNT3" || id == *b"M4T3" {
-        // v4
-        let mut buf = [0u8; size_of::<UniHeader>()];
-        if gz.read_exact(&mut buf).is_err() {
-            return;
-        }
-        match UniHeader::from_bytes(&buf) {
-            Ok(h) => {
-                *x = h.dim_x;
-                *y = h.dim_y;
-                *z = h.dim_z;
                 if let Some(tv) = t.as_mut() {
-                    *tv = h.dim_t;
+                    *tv = i32::from_ne_bytes(tb);
                 }
             }
-            Err(_) => return,
+        } else if id == *b"MNT3" || id == *b"M4T3" {
+            // v4
+            let mut buf = [0u8; size_of::<UniHeader>()];
+            gz.read_exact(&mut buf)
+                .map_err(|_| Error::new("getUniFileSize: can't read file, no header present"))?;
+            let h = UniHeader::from_bytes(&buf)?;
+            *x = h.dim_x;
+            *y = h.dim_y;
+            *z = h.dim_z;
+            if let Some(tv) = t.as_mut() {
+                *tv = h.dim_t;
+            }
         }
-    } else {
-        return;
+        // unknown ID: fall through with zeros (upstream)
     }
     let mut s = format!("{},{},{}", x, y, z);
     if let Some(tv) = t.as_ref() {
@@ -406,6 +440,7 @@ pub fn get_uni_file_size(name: &str, x: &mut i32, y: &mut i32, z: &mut i32, t: &
         }
     }
     *info = Some(s);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +479,9 @@ pub fn safe_gzopen(filename: &str, mode: &str) -> Option<GzFile> {
         Some(GzFile::Read(flate2::read::GzDecoder::new(file)))
     } else {
         let file = std::fs::File::create(filename).ok()?;
-        Some(GzFile::Write(flate2::write::GzEncoder::new(file, flate2::Compression::default())))
+        // upstream gzopen parses a trailing level digit ("wb1" -> level 1)
+        let level = mode.chars().last().and_then(|c| c.to_digit(10)).map(flate2::Compression::new).unwrap_or_default();
+        Some(GzFile::Write(flate2::write::GzEncoder::new(file, level)))
     }
 }
 
@@ -530,7 +567,7 @@ mod tests {
         let mut z = 0;
         let mut t_opt: Option<i32> = None;
         let mut info_opt: Option<String> = None;
-        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (2, 3, 4));
         assert_eq!(info_opt, Some("2,3,4".to_string()));
         let _ = std::fs::remove_file(&path);
@@ -549,7 +586,7 @@ mod tests {
         let mut z = 0;
         let mut t_opt: Option<i32> = None;
         let mut info_opt: Option<String> = None;
-        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (5, 6, 7));
         assert_eq!(info_opt, Some("5,6,7".to_string()));
         let _ = std::fs::remove_file(&path);
@@ -568,7 +605,7 @@ mod tests {
         let mut z = 0;
         let mut t_opt: Option<i32> = Some(0);
         let mut info_opt: Option<String> = None;
-        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (1, 2, 3));
         assert_eq!(t_opt, Some(9));
         assert_eq!(info_opt, Some("1,2,3,9".to_string()));
@@ -582,9 +619,92 @@ mod tests {
         let mut z = 0;
         let mut t_opt: Option<i32> = None;
         let mut info_opt: Option<String> = None;
-        get_uni_file_size("definitely_missing_file_12345.uni", &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        get_uni_file_size("definitely_missing_file_12345.uni", &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
         assert_eq!((x, y, z), (0, 0, 0));
-        assert_eq!(info_opt, Some("<file not found>".to_string()));
+        assert_eq!(info_opt, Some("0,0,0".to_string()));
+    }
+
+    #[test]
+    fn get_uni_file_size_unknown_id_zeros() {
+        let path = temp_path("mantarust_test_uni_unknown.uni");
+        write_gz_file(&path, b"XXXX12345678");
+        let mut x = 9;
+        let mut y = 9;
+        let mut z = 9;
+        let mut t_opt: Option<i32> = None;
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
+        assert_eq!((x, y, z), (0, 0, 0));
+        assert_eq!(info_opt, Some("0,0,0".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_short_id_zeros() {
+        let path = temp_path("mantarust_test_uni_short.uni");
+        write_gz_file(&path, b"MN");
+        let mut x = 9;
+        let mut y = 9;
+        let mut z = 9;
+        let mut t_opt: Option<i32> = Some(4);
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
+        assert_eq!((x, y, z), (0, 0, 0));
+        // upstream: preset t survives and is appended when > 0
+        assert_eq!(info_opt, Some("0,0,0,4".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_truncated_header_err() {
+        let path = temp_path("mantarust_test_uni_trunchead.uni");
+        let mut data = b"MNT3".to_vec();
+        data.extend_from_slice(&[0u8; 10]);
+        write_gz_file(&path, &data);
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = None;
+        let mut info_opt: Option<String> = None;
+        assert!(get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn get_uni_file_size_m4t2_truncated_dimt() {
+        // upstream reads dimT unchecked into a zero-initialized int
+        let h = UniLegacyHeader3::new(1, 2, 3, 4, 5, 6, [0u8; STR_LEN_PDATA], 0);
+        let mut data = b"M4T2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        let path = temp_path("mantarust_test_uni_m4t2trunc.uni");
+        write_gz_file(&path, &data);
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = Some(9);
+        let mut info_opt: Option<String> = None;
+        get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt).unwrap();
+        assert_eq!((x, y, z), (1, 2, 3));
+        assert_eq!(t_opt, Some(0));
+        assert_eq!(info_opt, Some("1,2,3".to_string()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn format_f32_g_values() {
+        assert_eq!(format_f32_g(0.5), "0.5");
+        assert_eq!(format_f32_g(1.0 / 3.0), "0.333333");
+        assert_eq!(format_f32_g(123456.0), "123456");
+        assert_eq!(format_f32_g(1234567.0), "1.23457e+06");
+        assert_eq!(format_f32_g(0.00001234), "1.234e-05");
+        assert_eq!(format_f32_g(0.0001), "0.0001");
+        assert_eq!(format_f32_g(100000.0), "100000");
+        assert_eq!(format_f32_g(1000000.0), "1e+06");
+        assert_eq!(format_f32_g(-0.0), "-0");
+        assert_eq!(format_f32_g(0.0), "0");
+        assert_eq!(format_f32_g(-1.25), "-1.25");
+        assert_eq!(format_f32_g(f32::INFINITY), "inf");
+        assert_eq!(format_f32_g(f32::NAN), "nan");
     }
 
     #[test]

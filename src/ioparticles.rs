@@ -28,7 +28,7 @@ const PART_SYS_SIZE: usize = 16;
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::default());
+    let mut enc = GzEncoder::new(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
     enc.finish()

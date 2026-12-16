@@ -13,7 +13,7 @@
 //! Vortex-sheet extra Bobj blocks are not written; trailing bytes after
 //! the triangles are ignored on read, as upstream.
 
-use crate::fileio::UniMeshHeader;
+use crate::fileio::{format_f32_g, UniMeshHeader};
 use crate::general::{Error, MuTime};
 use crate::mesh::{Mesh, MeshDataImpl, Node, Triangle};
 use crate::vectorbase::{Real, Vec3, Vec3i};
@@ -26,7 +26,7 @@ use std::mem::size_of;
 fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
     let file = std::fs::File::create(path)
         .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
-    let mut enc = GzEncoder::new(file, Compression::default());
+    let mut enc = GzEncoder::new(file, Compression::fast());
     enc.write_all(data)
         .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
     enc.finish()
@@ -66,12 +66,12 @@ pub fn write_obj_file(name: &str, mesh: &Mesh, dx: Real, gs: Vec3i) -> Result<()
         .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     for node in &mesh.nodes {
         let p = obj_transform(node.pos, dx, gs);
-        writeln!(ofs, "v {} {} {} ", p.x, p.y, p.z)
+        writeln!(ofs, "v {} {} {} ", format_f32_g(p.x), format_f32_g(p.y), format_f32_g(p.z))
             .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     }
     for node in &mesh.nodes {
         let n = node.normal;
-        writeln!(ofs, "vn {} {} {} ", n.x, n.y, n.z)
+        writeln!(ofs, "vn {} {} {} ", format_f32_g(n.x), format_f32_g(n.y), format_f32_g(n.z))
             .map_err(|e| Error::new(format!("writeObjFile: write failed: {}", e)))?;
     }
     for t in &mesh.tris {
@@ -83,22 +83,39 @@ pub fn write_obj_file(name: &str, mesh: &Mesh, dx: Real, gs: Vec3i) -> Result<()
     Ok(())
 }
 
-fn obj_parse3(toks: &[&str]) -> Result<(Real, Real, Real), Error> {
-    if toks.len() < 4 {
-        return Err(Error::new("readObjFile: incomplete vertex/normal line"));
+struct ObjTokens<'a> {
+    toks: Vec<(&'a str, usize)>,
+    idx: usize,
+    last_line: usize,
+}
+
+impl ObjTokens<'_> {
+    fn next_token(&mut self) -> Option<&str> {
+        let t = self.toks.get(self.idx)?;
+        self.idx += 1;
+        self.last_line = t.1;
+        Some(t.0)
     }
-    let mut vals = [0.0f32; 3];
-    for i in 0..3 {
-        vals[i] = toks[1 + i]
-            .parse::<Real>()
-            .map_err(|e| Error::new(format!("readObjFile: bad number '{}': {}", toks[1 + i], e)))?;
+    fn kill_rest_of_line(&mut self) {
+        while self.idx < self.toks.len() && self.toks[self.idx].1 == self.last_line {
+            self.idx += 1;
+        }
     }
-    Ok((vals[0], vals[1], vals[2]))
+    fn parse3(&mut self) -> Result<(Real, Real, Real), Error> {
+        let mut vals = [0.0f32; 3];
+        for slot in vals.iter_mut() {
+            let tok = self.next_token().ok_or_else(|| Error::new("readObjFile: unexpected end of file"))?;
+            *slot = tok.parse::<Real>().map_err(|e| Error::new(format!("readObjFile: bad number '{}': {}", tok, e)))?;
+        }
+        Ok((vals[0], vals[1], vals[2]))
+    }
 }
 
 /// Upstream: int readObjFile(const std::string& name, Mesh* mesh, bool append);
-/// Note: no inverse dx/gs transform on read (upstream asymmetry), and vn
-/// normals are parsed but discarded (upstream bug preserved).
+/// Token-stream semantics mirror upstream operator>> reads (arguments may
+/// span lines; the rest of the last consumed line is discarded). No inverse
+/// dx/gs transform on read (upstream asymmetry), and vn normals are parsed
+/// but discarded (upstream bug preserved).
 pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Error> {
     let content = std::fs::read_to_string(name)
         .map_err(|e| Error::new(format!("readObjFile: can't open file '{}': {}", name, e)))?;
@@ -107,38 +124,43 @@ pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Er
     }
     let nodebase = mesh.num_nodes();
     let mut cnt = nodebase;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+    let mut toks = ObjTokens {
+        toks: content
+            .lines()
+            .enumerate()
+            .flat_map(|(li, line)| line.split_whitespace().map(move |t| (t, li)))
+            .collect(),
+        idx: 0,
+        last_line: 0,
+    };
+    while let Some(id) = toks.next_token() {
+        if id.starts_with('#') {
+            toks.kill_rest_of_line();
             continue;
         }
-        let toks: Vec<&str> = trimmed.split_whitespace().collect();
-        if toks.is_empty() {
-            continue;
-        }
-        match toks[0] {
+        match id {
             "vn" => {
                 if mesh.num_nodes() == 0 {
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
                 // upstream copies the node and never stores the normal back
-                let _parsed = obj_parse3(&toks)?;
+                let _parsed = toks.parse3()?;
                 if cnt >= mesh.num_nodes() {
                     return Err(Error::new("readObjFile: invalid amount of nodes"));
                 }
                 cnt += 1;
             }
             "v" => {
-                let (x, y, z) = obj_parse3(&toks)?;
+                let (x, y, z) = toks.parse3()?;
                 mesh.add_node(Node::new(Vec3::new(x, y, z)));
             }
+            "g" => {
+                let _ = toks.next_token();
+            }
             "f" => {
-                if toks.len() < 4 {
-                    return Err(Error::new("readObjFile: incomplete face line"));
-                }
                 let mut t = Triangle::new(0, 0, 0);
                 for i in 0..3 {
-                    let face = toks[1 + i];
+                    let face = toks.next_token().ok_or_else(|| Error::new("readObjFile: unexpected end of file"))?;
                     let head = face.split('/').next().unwrap_or("");
                     let raw: i32 = head.parse().unwrap_or(0);
                     let idx = raw - 1;
@@ -151,6 +173,7 @@ pub fn read_obj_file(name: &str, mesh: &mut Mesh, append: bool) -> Result<(), Er
             }
             _ => {}
         }
+        toks.kill_rest_of_line();
     }
     Ok(())
 }
@@ -480,6 +503,18 @@ mod tests {
         assert_eq!(m.nodes[3].pos, Vec3::new(10.0, 10.0, 10.0));
         assert_eq!(m.tris.len(), 2);
         assert_eq!(m.tris[1].c, [3, 3, 3]);
+    }
+
+    #[test]
+    fn obj_args_across_lines() {
+        // upstream operator>> reads arguments across line boundaries;
+        // the rest of the last consumed line is then discarded
+        let path = temp_path("mantarust_mesh_wrapped.obj");
+        std::fs::write(&path, "v 1\n2 3\nf 1 1\n1\n").unwrap();
+        let mut m = Mesh::new();
+        read_obj_file(&path, &mut m, false).unwrap();
+        assert_eq!(m.nodes[0].pos, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(m.tris[0].c, [0, 0, 0]);
     }
 
     #[test]
