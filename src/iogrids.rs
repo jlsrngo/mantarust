@@ -7,6 +7,8 @@
 
 use crate::general::{Error, MuTime};
 use crate::grid::{Grid, GridType};
+use crate::grid4d::Grid4d;
+use crate::vector4d::Vec4;
 use crate::vectorbase::{Real, Vec3};
 use crate::fileio::{UniHeader, UniLegacyHeader, UniLegacyHeader2, UniLegacyHeader3};
 use flate2::read::GzDecoder;
@@ -76,6 +78,29 @@ impl GridPayload for Vec3 {
             let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
             let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
             v.push(Vec3::new(x, y, z));
+        }
+        v
+    }
+}
+
+impl GridPayload for Vec4 {
+    fn cell_size() -> usize { 4 * size_of::<Real>() }
+    fn write_cells(cells: &[Self], out: &mut Vec<u8>) {
+        for c in cells {
+            for s in c.to_array() {
+                out.extend_from_slice(&s.to_ne_bytes());
+            }
+        }
+    }
+    fn read_cells(buf: &[u8], n: usize) -> Vec<Self> {
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            let o = i * Self::cell_size();
+            let x = Real::from_ne_bytes(buf[o..o + 4].try_into().unwrap());
+            let y = Real::from_ne_bytes(buf[o + 4..o + 8].try_into().unwrap());
+            let z = Real::from_ne_bytes(buf[o + 8..o + 12].try_into().unwrap());
+            let t = Real::from_ne_bytes(buf[o + 12..o + 16].try_into().unwrap());
+            v.push(Vec4::new(x, y, z, t));
         }
         v
     }
@@ -446,6 +471,279 @@ pub fn read_grid_vol(name: &str, grid: &mut Grid<Real>) -> Result<(), Error> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Grid4d (writeGrid4dRaw/readGrid4dRaw, writeGrid4dUni/readGrid4dUni)
+// ---------------------------------------------------------------------------
+
+fn write_gz_bytes(path: &str, data: &[u8], what: &str) -> Result<(), Error> {
+    let file = std::fs::File::create(path)
+        .map_err(|e| Error::new(format!("{}: can't create '{}': {}", what, path, e)))?;
+    let mut enc = GzEncoder::new(file, Compression::default());
+    enc.write_all(data)
+        .map_err(|e| Error::new(format!("{}: write failed: {}", what, e)))?;
+    enc.finish()
+        .map_err(|e| Error::new(format!("{}: finish failed: {}", what, e)))?;
+    Ok(())
+}
+
+fn read_gz_bytes(path: &str, what: &str) -> Result<Vec<u8>, Error> {
+    let file = std::fs::File::open(path)
+        .map_err(|e| Error::new(format!("{}: can't open '{}': {}", what, path, e)))?;
+    let mut gz = GzDecoder::new(file);
+    let mut buf = Vec::new();
+    gz.read_to_end(&mut buf)
+        .map_err(|e| Error::new(format!("{}: can't read '{}': {}", what, path, e)))?;
+    Ok(buf)
+}
+
+/// Upstream: template<class T> int writeGrid4dRaw(const string& name, Grid4d<T>* grid);
+pub fn write_grid4d_raw<T: GridPayload>(name: &str, grid: &Grid4d<T>) -> Result<(), Error> {
+    let mut payload = Vec::with_capacity(grid.data().len() * T::cell_size());
+    T::write_cells(grid.data(), &mut payload);
+    write_gz_bytes(name, &payload, "writeGrid4dRaw")
+}
+
+/// Upstream: template<class T> int readGrid4dRaw(const string& name, Grid4d<T>* grid);
+pub fn read_grid4d_raw<T: GridPayload>(name: &str, grid: &mut Grid4d<T>) -> Result<(), Error> {
+    let buf = read_gz_bytes(name, "readGrid4dRaw")?;
+    let num = grid.data().len();
+    let expected = num * T::cell_size();
+    if buf.len() < expected {
+        return Err(Error::new(format!("readGrid4dRaw: file too short: {} bytes, expected {}", buf.len(), expected)));
+    }
+    let cells = T::read_cells(&buf[..expected], num);
+    *grid.data_mut() = cells;
+    Ok(())
+}
+
+struct Uni4dInfo {
+    dim_x: i32,
+    dim_y: i32,
+    dim_z: i32,
+    dim_t: i32,
+    grid_type: i32,
+    bytes_per_element: i32,
+    header_bytes: usize,
+}
+
+fn parse_uni4d_header(data: &[u8]) -> Result<Uni4dInfo, Error> {
+    if data.len() < 4 {
+        return Err(Error::new("readGrid4dUni: file too short for ID"));
+    }
+    let id: [u8; 4] = data[0..4].try_into().unwrap();
+    if id == *b"M4T3" {
+        let n = size_of::<UniHeader>();
+        if data.len() < 4 + n {
+            return Err(Error::new("readGrid4dUni: file too short for UniHeader"));
+        }
+        let h = UniHeader::from_bytes(&data[4..4 + n])?;
+        Ok(Uni4dInfo {
+            dim_x: h.dim_x,
+            dim_y: h.dim_y,
+            dim_z: h.dim_z,
+            dim_t: h.dim_t,
+            grid_type: h.grid_type,
+            bytes_per_element: h.bytes_per_element,
+            header_bytes: 4 + n,
+        })
+    } else if id == *b"M4T2" {
+        let n = size_of::<UniLegacyHeader3>();
+        if data.len() < 4 + n + 4 {
+            return Err(Error::new("readGrid4dUni: file too short for UniLegacyHeader3 + dimT"));
+        }
+        let h = UniLegacyHeader3::from_bytes(&data[4..4 + n])?;
+        let dim_t = i32::from_ne_bytes(data[4 + n..4 + n + 4].try_into().unwrap());
+        Ok(Uni4dInfo {
+            dim_x: h.dim_x,
+            dim_y: h.dim_y,
+            dim_z: h.dim_z,
+            dim_t,
+            grid_type: h.grid_type,
+            bytes_per_element: h.bytes_per_element,
+            header_bytes: 4 + n + 4,
+        })
+    } else {
+        Err(Error::new(format!("readGrid4dUni: unknown header {:?}", String::from_utf8_lossy(&id))))
+    }
+}
+
+fn check_uni4d_type(info: &Uni4dInfo, grid_type: i32) -> Result<(), Error> {
+    if unify_grid_type(info.grid_type) != unify_grid_type(grid_type) {
+        return Err(Error::new(format!("readGrid4dUni: grid type doesn't match: {} vs {}", info.grid_type, grid_type)));
+    }
+    Ok(())
+}
+
+/// Upstream elementType assignment in writeGrid4dUni (note: Vec4 also maps to 2).
+fn grid4d_element_type(t: i32) -> Option<i32> {
+    if t & GridType::TypeInt.as_i32() != 0 { Some(0) }
+    else if t & GridType::TypeReal.as_i32() != 0 { Some(1) }
+    else if t & GridType::TypeVec3.as_i32() != 0 { Some(2) }
+    else if t & GridType::TypeMAC.as_i32() != 0 { Some(2) }
+    else { None }
+}
+
+/// Upstream: template <class T> int writeGrid4dUni(const string& name, Grid4d<T>* grid);
+pub fn write_grid4d_uni<T: GridPayload>(name: &str, grid: &Grid4d<T>) -> Result<(), Error> {
+    let sx = grid.get_size_x();
+    let sy = grid.get_size_y();
+    let sz = grid.get_size_z();
+    let st = grid.get_size_t();
+    let grid_type = grid.get_grid_type();
+    let element_type = match grid4d_element_type(grid_type) {
+        Some(e) => e,
+        None => return Err(Error::new(format!("writeGrid4dUni: unknown element type {}", grid_type))),
+    };
+    let head = UniHeader::new(sx, sy, sz, grid_type, element_type, T::cell_size() as i32, st, MuTime::new().time);
+    let mut data = b"M4T3".to_vec();
+    data.extend_from_slice(&head.to_bytes());
+    let mut payload = Vec::new();
+    T::write_cells(grid.data(), &mut payload);
+    data.extend_from_slice(&payload);
+    write_gz_bytes(name, &data, "writeGrid4dUni")
+}
+
+/// Upstream: template <class T> int readGrid4dUni(...) with readTslice < 0 (full read).
+pub fn read_grid4d_uni<T: GridPayload>(name: &str, grid: &mut Grid4d<T>) -> Result<(), Error> {
+    let data = read_gz_bytes(name, "readGrid4dUni")?;
+    let info = parse_uni4d_header(&data)?;
+    if info.dim_x != grid.get_size_x() || info.dim_y != grid.get_size_y() || info.dim_z != grid.get_size_z() {
+        return Err(Error::new(format!("readGrid4dUni: grid dim doesn't match: {}x{}x{} vs {}x{}x{}", info.dim_x, info.dim_y, info.dim_z, grid.get_size_x(), grid.get_size_y(), grid.get_size_z())));
+    }
+    check_uni4d_type(&info, grid.get_grid_type())?;
+    if info.dim_t != grid.get_size_t() {
+        return Err(Error::new(format!("readGrid4dUni: grid dim4 doesn't match: {} vs {}", info.dim_t, grid.get_size_t())));
+    }
+    if info.bytes_per_element as usize != T::cell_size() {
+        return Err(Error::new(format!("readGrid4dUni: grid element size doesn't match: {} vs {}", info.bytes_per_element, T::cell_size())));
+    }
+    let num = grid.data().len();
+    let expected = num * T::cell_size();
+    let pos = info.header_bytes;
+    if data.len() < pos + expected {
+        return Err(Error::new(format!("readGrid4dUni: file too short: {} bytes, expected {}", data.len() - pos, expected)));
+    }
+    let cells = T::read_cells(&data[pos..pos + expected], num);
+    *grid.data_mut() = cells;
+    Ok(())
+}
+
+/// Upstream: template <class T> int readGrid4dUni(...) slice read (readTslice >= 0).
+pub fn read_grid4d_uni_slice<T: GridPayload>(name: &str, read_t: i32, slice: &mut Grid<T>) -> Result<(), Error> {
+    let data = read_gz_bytes(name, "readGrid4dUni")?;
+    let info = parse_uni4d_header(&data)?;
+    if info.dim_x != slice.get_size_x() || info.dim_y != slice.get_size_y() || info.dim_z != slice.get_size_z() {
+        return Err(Error::new(format!("readGrid4dUni: grid dim doesn't match: {}x{}x{} vs {}x{}x{}", info.dim_x, info.dim_y, info.dim_z, slice.get_size_x(), slice.get_size_y(), slice.get_size_z())));
+    }
+    check_uni4d_type(&info, slice.get_grid_type())?;
+    if info.bytes_per_element as usize != T::cell_size() {
+        return Err(Error::new(format!("readGrid4dUni: grid element size doesn't match: {} vs {}", info.bytes_per_element, T::cell_size())));
+    }
+    if read_t < 0 || read_t >= info.dim_t {
+        return Err(Error::new(format!("readGrid4dUni: grid dim4 slice out of range: {} vs {}", read_t, info.dim_t)));
+    }
+    let num = slice.data().len();
+    let expected = num * T::cell_size();
+    let offset = info.header_bytes + (read_t as usize) * expected;
+    if data.len() < offset + expected {
+        return Err(Error::new(format!("readGrid4dUni: file too short: {} bytes, expected {}", data.len() - offset, expected)));
+    }
+    let cells = T::read_cells(&data[offset..offset + expected], num);
+    *slice.data_mut() = cells;
+    Ok(())
+}
+
+/// Sequential slice reader (upstream fileHandle fast path of readGrid4dUni).
+pub struct Grid4dUniHandle {
+    reader: GzDecoder<std::fs::File>,
+    dim_x: i32,
+    dim_y: i32,
+    dim_z: i32,
+    dim_t: i32,
+    grid_type: i32,
+    bytes_per_element: i32,
+    slices_read: i32,
+}
+
+impl Grid4dUniHandle {
+    /// Open a 4d uni file and consume its header (upstream: first readGrid4dUni call).
+    pub fn open(name: &str) -> Result<Self, Error> {
+        let file = std::fs::File::open(name)
+            .map_err(|e| Error::new(format!("readGrid4dUni: can't open '{}': {}", name, e)))?;
+        let mut reader = GzDecoder::new(file);
+        let mut id = [0u8; 4];
+        reader.read_exact(&mut id)
+            .map_err(|e| Error::new(format!("readGrid4dUni: can't read ID: {}", e)))?;
+        if id == *b"M4T3" {
+            let n = size_of::<UniHeader>();
+            let mut buf = vec![0u8; n];
+            reader.read_exact(&mut buf)
+                .map_err(|e| Error::new(format!("readGrid4dUni: can't read header: {}", e)))?;
+            let h = UniHeader::from_bytes(&buf)?;
+            Ok(Grid4dUniHandle {
+                reader,
+                dim_x: h.dim_x,
+                dim_y: h.dim_y,
+                dim_z: h.dim_z,
+                dim_t: h.dim_t,
+                grid_type: h.grid_type,
+                bytes_per_element: h.bytes_per_element,
+                slices_read: 0,
+            })
+        } else if id == *b"M4T2" {
+            let n = size_of::<UniLegacyHeader3>();
+            let mut buf = vec![0u8; n];
+            reader.read_exact(&mut buf)
+                .map_err(|e| Error::new(format!("readGrid4dUni: can't read header: {}", e)))?;
+            let h = UniLegacyHeader3::from_bytes(&buf)?;
+            let mut tb = [0u8; 4];
+            reader.read_exact(&mut tb)
+                .map_err(|e| Error::new(format!("readGrid4dUni: can't read dimT: {}", e)))?;
+            Ok(Grid4dUniHandle {
+                reader,
+                dim_x: h.dim_x,
+                dim_y: h.dim_y,
+                dim_z: h.dim_z,
+                dim_t: i32::from_ne_bytes(tb),
+                grid_type: h.grid_type,
+                bytes_per_element: h.bytes_per_element,
+                slices_read: 0,
+            })
+        } else {
+            Err(Error::new(format!("readGrid4dUni: unknown header {:?}", String::from_utf8_lossy(&id))))
+        }
+    }
+
+    /// Read the next t-slice sequentially (upstream optimized fileHandle path).
+    pub fn read_next_slice<T: GridPayload>(&mut self, slice: &mut Grid<T>) -> Result<(), Error> {
+        if self.slices_read >= self.dim_t {
+            return Err(Error::new("readGrid4dUni: no more slices in file"));
+        }
+        if self.dim_x != slice.get_size_x() || self.dim_y != slice.get_size_y() || self.dim_z != slice.get_size_z() {
+            return Err(Error::new(format!("readGrid4dUni: grid dim doesn't match: {}x{}x{} vs {}x{}x{}", self.dim_x, self.dim_y, self.dim_z, slice.get_size_x(), slice.get_size_y(), slice.get_size_z())));
+        }
+        if unify_grid_type(self.grid_type) != unify_grid_type(slice.get_grid_type()) {
+            return Err(Error::new(format!("readGrid4dUni: grid type doesn't match: {} vs {}", self.grid_type, slice.get_grid_type())));
+        }
+        if self.bytes_per_element as usize != T::cell_size() {
+            return Err(Error::new(format!("readGrid4dUni: grid element size doesn't match: {} vs {}", self.bytes_per_element, T::cell_size())));
+        }
+        let num = slice.data().len();
+        let mut buf = vec![0u8; num * T::cell_size()];
+        self.reader.read_exact(&mut buf)
+            .map_err(|e| Error::new(format!("readGrid4dUni: can't read slice: {}", e)))?;
+        let cells = T::read_cells(&buf, num);
+        *slice.data_mut() = cells;
+        self.slices_read += 1;
+        Ok(())
+    }
+}
+
+/// Upstream: void readGrid4dUniCleanup(void** fileHandle);
+pub fn read_grid4d_uni_cleanup(handle: Option<Grid4dUniHandle>) {
+    drop(handle);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +753,120 @@ mod tests {
 
     fn temp_path(name: &str) -> String {
         std::env::temp_dir().join(name).to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn grid4d_raw_real_roundtrip() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 1, 3);
+        let mut src = Grid4d::<Real>::new(size);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real * 0.5 - 2.0;
+        }
+        let path = temp_path("mantarust_grid4d_raw.gz");
+        write_grid4d_raw(&path, &src).unwrap();
+        let mut dst = Grid4d::<Real>::new(size);
+        read_grid4d_raw(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn grid4d_uni_real_roundtrip_and_file_size() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 2, 2);
+        let mut src = Grid4d::<Real>::new(size);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real * 1.5;
+        }
+        let path = temp_path("mantarust_grid4d_uni.gz");
+        write_grid4d_uni(&path, &src).unwrap();
+        let mut dst = Grid4d::<Real>::new(size);
+        read_grid4d_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+        let mut x = 0;
+        let mut y = 0;
+        let mut z = 0;
+        let mut t_opt: Option<i32> = Some(0);
+        let mut info_opt: Option<String> = None;
+        crate::fileio::get_uni_file_size(&path, &mut x, &mut y, &mut z, &mut t_opt, &mut info_opt);
+        assert_eq!((x, y, z), (2, 2, 2));
+        assert_eq!(t_opt, Some(2));
+        assert_eq!(info_opt, Some("2,2,2,2".to_string()));
+    }
+
+    #[test]
+    fn grid4d_uni_vec4_roundtrip() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 1, 2);
+        let mut src = Grid4d::<Vec4>::new(size);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = Vec4::new(idx as Real, idx as Real * -1.0, idx as Real * 0.5, 1.0);
+        }
+        let path = temp_path("mantarust_grid4d_uni_vec4.gz");
+        write_grid4d_uni(&path, &src).unwrap();
+        let mut dst = Grid4d::<Vec4>::new(size);
+        read_grid4d_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn grid4d_uni_slice_and_handle() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 1, 3);
+        let mut src = Grid4d::<Real>::new(size);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real;
+        }
+        let path = temp_path("mantarust_grid4d_slice.gz");
+        write_grid4d_uni(&path, &src).unwrap();
+        // random slice access
+        let mut slice = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        read_grid4d_uni_slice(&path, 2, &mut slice).unwrap();
+        assert_eq!(slice.data(), &[8.0, 9.0, 10.0, 11.0]);
+        // sequential handle access
+        let mut handle = Grid4dUniHandle::open(&path).unwrap();
+        let mut s0 = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        handle.read_next_slice(&mut s0).unwrap();
+        assert_eq!(s0.data(), &[0.0, 1.0, 2.0, 3.0]);
+        let mut s1 = Grid::<Real>::new(Vec3i::new(2, 2, 1), true);
+        handle.read_next_slice(&mut s1).unwrap();
+        assert_eq!(s1.data(), &[4.0, 5.0, 6.0, 7.0]);
+        read_grid4d_uni_cleanup(Some(handle));
+    }
+
+    #[test]
+    fn grid4d_uni_legacy_m4t2_fixture() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 1, 3);
+        let mut src = Grid4d::<Real>::new(size);
+        for (idx, v) in src.data_mut().iter_mut().enumerate() {
+            *v = idx as Real + 100.0;
+        }
+        let h = UniLegacyHeader3::new(2, 2, 1, GridType::TypeReal.as_i32(), 1, 4, [0u8; 256], 0);
+        let mut data = b"M4T2".to_vec();
+        data.extend_from_slice(&h.to_bytes());
+        data.extend_from_slice(&3i32.to_ne_bytes()); // dimT
+        let mut payload = Vec::new();
+        GridPayload::write_cells(src.data(), &mut payload);
+        data.extend_from_slice(&payload);
+        let path = temp_path("mantarust_grid4d_m4t2.gz");
+        write_gz_file(&path, &data);
+        let mut dst = Grid4d::<Real>::new(size);
+        read_grid4d_uni(&path, &mut dst).unwrap();
+        assert_eq!(dst.data(), src.data());
+    }
+
+    #[test]
+    fn grid4d_uni_dim_t_mismatch_err() {
+        let size = crate::vector4d::Vec4i::new(2, 2, 1, 2);
+        let src = Grid4d::<Real>::new(size);
+        let path = temp_path("mantarust_grid4d_dimt.gz");
+        write_grid4d_uni(&path, &src).unwrap();
+        let mut dst = Grid4d::<Real>::new(crate::vector4d::Vec4i::new(2, 2, 1, 3));
+        assert!(read_grid4d_uni(&path, &mut dst).is_err());
+    }
+
+    #[test]
+    fn grid4d_uni_truncated_err() {
+        let path = temp_path("mantarust_grid4d_trunc.gz");
+        write_gz_file(&path, b"M4T3");
+        let mut dst = Grid4d::<Real>::new(crate::vector4d::Vec4i::new(2, 2, 1, 1));
+        assert!(read_grid4d_uni(&path, &mut dst).is_err());
     }
 
     #[test]
