@@ -30,8 +30,15 @@ it goes first). The C++ reference clone lives outside this repo
 | 15 | `source/particle.h/.cpp` | `src/particle.rs` | ✅ (save/load deferred to fileio) |
 | 16 | `turbulencepart.*`, `vortexpart.*`, `vortexsheet.*`, `movingobs.*`, `noisefield.*` | `src/*.rs` | ✅ |
 | 17 | `source/util/{integrator,interpol,interpolHigh,matrixbase,mcubes,quaternion,randomstream,rcmatrix,solvana,simpleimage,vector4d}.*` | `src/util/*.rs` | partial (`interpol`, `vector4d`, `mcubes`, `integrator`, `randomstream`, `matrixbase`, `quaternion`, `rcmatrix`, `simpleimage` done, pulled forward) |
-| 18 | `source/plugin/*` (19 files) | `src/plugin/*.rs` | ⬜ |
-| 19 | `source/fileio/*`, `gui/*`, `nopython/*`, `preprocessor/*`, `pwrapper/*`, `python/*` | later phases | ⬜ |
+| 18 | `source/plugin/*` (19 files) | `src/plugin/*.rs` | ✅ |
+| 19 | `source/fileio/*`, `gui/*`, `nopython/*`, `preprocessor/*`, `pwrapper/*`, `python/*` | `src/fileio*.rs` (planned) | ⬜ terdokumentasi — lihat [docs/REMAINING.md](docs/REMAINING.md) |
+
+## Remaining work
+
+Step 19 (file I/O, GUI, nopython, preprocessor, pwrapper, python) is
+planned but not yet ported. Per-file plans, stub decisions, and
+acceptance criteria are documented in [docs/REMAINING.md](docs/REMAINING.md).
+Current state at time of writing: steps 1–18 done, 204 tests passing.
 
 ## License
 
