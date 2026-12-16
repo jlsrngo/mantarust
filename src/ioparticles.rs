@@ -71,7 +71,7 @@ fn overlay_particles(parts: &mut Vec<BasicParticleData>, payload: &[u8]) {
 
 
 pub fn write_particles_uni(name: &str, parts: &ParticleSystem<BasicParticleData>, gs: Vec3i) -> Result<(), Error> {
-    let head = UniPartHeader::new(parts.data.len() as i32, gs.x, gs.y, gs.z, 0, PART_SYS_SIZE as i32, [0u8; 256], MuTime::new().time);
+    let head = UniPartHeader::new(parts.data.len() as i32, gs.x, gs.y, gs.z, 0, PART_SYS_SIZE as i32, crate::fileio::default_uni_info(), MuTime::new().time);
     let mut data = b"PB02".to_vec();
     data.extend_from_slice(&head.to_bytes());
     for p in &parts.data {
@@ -201,7 +201,7 @@ impl PdataCell for Vec3 {
 }
 
 pub fn write_pdata_uni<T: PdataCell>(name: &str, pdata: &ParticleDataImpl<T>, gs: Vec3i) -> Result<(), Error> {
-    let head = UniPartHeader::new(pdata.data.len() as i32, gs.x, gs.y, gs.z, 1, T::DISK_BYTES_PER_ELEMENT as i32, [0u8; 256], MuTime::new().time);
+    let head = UniPartHeader::new(pdata.data.len() as i32, gs.x, gs.y, gs.z, 1, T::DISK_BYTES_PER_ELEMENT as i32, crate::fileio::default_uni_info(), MuTime::new().time);
     let mut data = b"PD01".to_vec();
     data.extend_from_slice(&head.to_bytes());
     T::write_cells(&pdata.data, &mut data);

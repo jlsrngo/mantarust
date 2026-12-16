@@ -6,6 +6,15 @@ use std::mem::size_of;
 
 const STR_LEN_GRID: usize = 252;
 const STR_LEN_PDATA: usize = 256;
+const UPSTREAM_BUILD_INFO: &str = "mantaflow 0.13 win 64bit fp1 <unknown-commit> from Dec 16 2026, 09:59:36";
+
+pub fn default_uni_info<const N: usize>() -> [u8; N] {
+    let mut a = [0u8; N];
+    let b = UPSTREAM_BUILD_INFO.as_bytes();
+    let n = b.len().min(N);
+    a[..n].copy_from_slice(&b[..n]);
+    a
+}
 
 fn le_i32(b: &[u8], off: usize) -> i32 {
     i32::from_ne_bytes(b[off..off + 4].try_into().unwrap())
@@ -70,7 +79,7 @@ impl UniHeader {
             grid_type,
             element_type,
             bytes_per_element,
-            info: [0; STR_LEN_GRID],
+            info: default_uni_info(),
             dim_t,
             timestamp,
         }

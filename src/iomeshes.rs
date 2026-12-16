@@ -467,7 +467,7 @@ impl MdataCell for Vec3 {
 }
 
 pub fn write_mdata_uni<T: MdataCell>(name: &str, mdata: &MeshDataImpl<T>) -> Result<(), Error> {
-    let head = UniMeshHeader::new(mdata.data.len() as i32, 0, 0, 0, 1, T::DISK_BYTES_PER_ELEMENT as i32, [0u8; 256], MuTime::new().time);
+    let head = UniMeshHeader::new(mdata.data.len() as i32, 0, 0, 0, 1, T::DISK_BYTES_PER_ELEMENT as i32, crate::fileio::default_uni_info(), MuTime::new().time);
     let mut data = b"MD01".to_vec();
     data.extend_from_slice(&head.to_bytes());
     T::write_cells(&mdata.data, &mut data);
