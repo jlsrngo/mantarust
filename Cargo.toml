@@ -10,7 +10,9 @@ repository = "https://github.com/jlsrngo/mantarust"
 default = []
 parallel = ["dep:rayon"]
 double-precision = []
+vdb = ["dep:pyrite-vdb"]
 
 [dependencies]
 flate2 = { version = "1", features = ["zlib"] }
 rayon = { version = "1", optional = true }
+pyrite-vdb = { version = "0.1", optional = true }

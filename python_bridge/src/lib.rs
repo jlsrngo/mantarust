@@ -1453,71 +1453,14 @@ fn outflow_fn(flags: &FlagGridPy, vel: &mut VecGridPy, vel_prev: &VecGridPy, dt:
 
 #[pyfunction(name = "write_density_vdb")]
 fn write_vdb_fn(path: String, grid: &RealGridPy, name: String, voxel_size: f32) -> PyResult<()> {
-    #[cfg(feature = "vdb")]
-    {
-        let mut g = pyrite_vdb::FloatGrid::new(0.0).with_transform(pyrite_vdb::math::Transform::linear(voxel_size as f64));
-        g.set_name(&name);
-        {
-            let mut acc = g.accessor_mut();
-            let s = grid.inner.get_size();
-            for k in 0..s.z {
-                for j in 0..s.y {
-                    for i in 0..s.x {
-                        let v = *grid.inner.get(i, j, k);
-                        if v != 0.0 {
-                            acc.set_value(&pyrite_vdb::math::Coord::new(i, j, k), v);
-                        }
-                    }
-                }
-            }
-        }
-        pyrite_vdb::io::write_file(&path, &[g.into()], &pyrite_vdb::prelude::MetaMap::new())
-            .map_err(|e| PyErr::new::<PyRuntimeError, _>(format!("write_density_vdb failed: {:?}", e)))
-    }
-    #[cfg(not(feature = "vdb"))]
-    {
-        let _ = (path, grid, name, voxel_size);
-        Err(PyErr::new::<PyRuntimeError, _>("OpenVDB support requires building mantarust_py with --features vdb"))
-    }
+    conv(mantarust::fileio_vdb::write_density_vdb(&path, &grid.inner, &name, voxel_size))
 }
 
 #[pyfunction(name = "read_density_vdb")]
 fn read_vdb_fn(path: String, dims: (i32, i32, i32)) -> PyResult<RealGridPy> {
-    #[cfg(feature = "vdb")]
-    {
-        let (_meta, grids) = pyrite_vdb::io::read_file(&path)
-            .map_err(|e| PyErr::new::<PyRuntimeError, _>(format!("read_density_vdb failed: {:?}", e)))?;
-        let mut found = None;
-        for g in &grids {
-            match g {
-                pyrite_vdb::AnyGrid::Float(fg) => { found = Some(pyrite_vdb::FloatGrid::clone(fg)); break; }
-                pyrite_vdb::AnyGrid::Double(dg) => {
-                    let mut fg = pyrite_vdb::FloatGrid::new(0.0);
-                    fg.set_name(dg.name());
-                    found = Some(fg);
-                    break;
-                }
-                _ => {}
-            }
-        }
-        let fg = found.ok_or_else(|| PyErr::new::<PyRuntimeError, _>("no float grid in vdb file"))?;
-        let mut out = RealGridPy { inner: RealGrid::new(to_vec3i(dims), true) };
-        let acc = fg.accessor();
-        let s = to_vec3i(dims);
-        for k in 0..s.z {
-            for j in 0..s.y {
-                for i in 0..s.x {
-                    out.inner.set(i, j, k, acc.get_value(&pyrite_vdb::math::Coord::new(i, j, k)));
-                }
-            }
-        }
-        Ok(out)
-    }
-    #[cfg(not(feature = "vdb"))]
-    {
-        let _ = (path, dims);
-        Err(PyErr::new::<PyRuntimeError, _>("OpenVDB support requires building mantarust_py with --features vdb"))
-    }
+    let mut out = RealGridPy { inner: RealGrid::new(to_vec3i(dims), true) };
+    conv(mantarust::fileio_vdb::read_density_vdb(&path, &mut out.inner))?;
+    Ok(out)
 }
 
 #[pyfunction(name = "sphere_levelset")]

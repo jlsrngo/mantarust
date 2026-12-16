@@ -435,9 +435,13 @@ python_bridge/ (PyO3, built separately from the core):
 
 ### OpenVDB (decision changed for the bridge only)
 
-- Core: src/fileio_vdb.rs remains the documented stub.
-- Bridge: optional vdb feature (pyrite-vdb, pure Rust) providing
-  write_density_vdb / read_density_vdb for float density grids.
+- Core: src/fileio_vdb.rs gained density-grid read/write
+  (write_density_vdb / read_density_vdb) behind the optional core
+  feature `vdb` (pyrite-vdb, pure Rust); without the feature they
+  return the documented stub error, and the registry-style
+  write_objects_vdb/read_objects_vdb remain stubs in all modes.
+- Bridge: its `vdb` feature forwards to the core feature and the
+  Python functions delegate to the core implementation.
 - Verified both directions: files written by the bridge read back
   exactly with the independent vdb-rs reader, and files written by
   the reference C++ OpenVDB library (sphere fog volume and sphere

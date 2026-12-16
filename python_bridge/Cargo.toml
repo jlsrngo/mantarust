@@ -1,6 +1,6 @@
 [features]
 default = []
-vdb = ["dep:pyrite-vdb"]
+vdb = ["mantarust/vdb"]
 parallel = ["mantarust/parallel"]
 
 [package]
@@ -13,6 +13,5 @@ name = "mantarust_py"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyrite-vdb = { version = "0.1", optional = true }
 mantarust = { path = ".." }
 pyo3 = { version = "0.30", features = ["abi3-py311"] }
