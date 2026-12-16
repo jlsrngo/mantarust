@@ -6,5 +6,10 @@ license = "Apache-2.0"
 description = "Rust port of Mantaflow (incremental, file-by-file following the C++ tree)"
 repository = "https://github.com/jlsrngo/mantarust"
 
+[features]
+default = []
+parallel = ["dep:rayon"]
+
 [dependencies]
 flate2 = "1"
+rayon = { version = "1", optional = true }

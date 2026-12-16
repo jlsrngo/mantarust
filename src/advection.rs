@@ -9,9 +9,46 @@ pub trait MacVal: Clone + Default + std::ops::Add<Output = Self> + std::ops::Sub
 impl MacVal for Real {}
 impl MacVal for Vec3 {}
 
-pub fn semi_lagrange<T: CubicCell + Clone>(vel: &VecGrid, dst: &mut Grid<T>, src: &Grid<T>, dt: Real, order_space: i32, order_trace: i32) -> Result<(), Error> {
+fn interior_cell(i: i32, j: i32, k: i32, sx: i32, sy: i32, sz: i32, is_3d: bool) -> bool {
+    i >= 1 && i < sx - 1 && j >= 1 && j < sy - 1 && if is_3d { k >= 1 && k < sz - 1 } else { k == 0 }
+}
+
+fn fill_interior<T: Clone + Send, F: Fn(i32, i32, i32) -> Result<T, Error> + Sync>(dst: &mut Grid<T>, f: &F) -> Result<(), Error> {
     let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
-    for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        let err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        dst.data_mut().par_iter_mut().enumerate().for_each(|(idx, slot)| {
+            if err.lock().unwrap().is_some() { return; }
+            let idx = idx as i32;
+            let i = idx % sx;
+            let rem = idx / sx;
+            let j = rem % sy;
+            let k = rem / sy;
+            if !interior_cell(i, j, k, sx, sy, sz, is3) { return; }
+            match f(i, j, k) {
+                Ok(v) => *slot = v,
+                Err(e) => {
+                    let mut g = err.lock().unwrap();
+                    if g.is_none() { *g = Some(e.to_string()); }
+                }
+            }
+        });
+        if let Some(m) = err.into_inner().unwrap() { return Err(Error::new(m)); }
+        return Ok(());
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
+            dst.set(i, j, k, f(i, j, k)?);
+        }
+        Ok(())
+    }
+}
+
+pub fn semi_lagrange<T: CubicCell + Clone + Send + Sync>(vel: &VecGrid, dst: &mut Grid<T>, src: &Grid<T>, dt: Real, order_space: i32, order_trace: i32) -> Result<(), Error> {
+    let cell = |i: i32, j: i32, k: i32| -> Result<T, Error> {
         let p0 = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5);
         let pos = match order_trace {
             1 => p0 - vel.get_centered(i, j, k) * dt,
@@ -21,15 +58,13 @@ pub fn semi_lagrange<T: CubicCell + Clone>(vel: &VecGrid, dst: &mut Grid<T>, src
             }
             _ => return Err(Error::new(format!("Unknown backtracing order {}", order_trace))),
         };
-        let v = src.get_interpolated_hi(pos, order_space)?;
-        dst.set(i, j, k, v);
-    }
-    Ok(())
+        src.get_interpolated_hi(pos, order_space)
+    };
+    fill_interior(dst, &cell)
 }
 
 pub fn semi_lagrange_mac(vel: &VecGrid, dst: &mut VecGrid, src: &VecGrid, dt: Real, order_space: i32, order_trace: i32) -> Result<(), Error> {
-    let (sx, sy, sz, is3) = (dst.get_size_x(), dst.get_size_y(), dst.get_size_z(), dst.is_3d());
-    for (i, j, k) in kernel::for_ijk_bnd(sx, sy, sz, is3, 1) {
+    let cell = |i: i32, j: i32, k: i32| -> Result<Vec3, Error> {
         let p0 = Vec3::new(i as Real + 0.5, j as Real + 0.5, k as Real + 0.5);
         let v = match order_trace {
             1 => Vec3::new(
@@ -53,12 +88,25 @@ pub fn semi_lagrange_mac(vel: &VecGrid, dst: &mut VecGrid, src: &VecGrid, dt: Re
             }
             _ => return Err(Error::new(format!("Unknown backtracing order {}", order_trace))),
         };
-        dst.set(i, j, k, v);
-    }
-    Ok(())
+        Ok(v)
+    };
+    fill_interior(dst, &cell)
 }
 
-pub fn maccormack_correct<T: MacVal>(flags: &FlagGrid, dst: &mut Grid<T>, old: &Grid<T>, fwd: &Grid<T>, bwd: &Grid<T>, strength: Real) {
+pub fn maccormack_correct<T: MacVal + Send + Sync>(flags: &FlagGrid, dst: &mut Grid<T>, old: &Grid<T>, fwd: &Grid<T>, bwd: &Grid<T>, strength: Real) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        dst.data_mut().par_iter_mut().enumerate().for_each(|(idx, slot)| {
+            let mut v = fwd.data()[idx].clone();
+            if flags.is_fluid_idx(idx as crate::general::IndexInt) {
+                v = v + (old.data()[idx].clone() - bwd.data()[idx].clone()) * (strength * 0.5);
+            }
+            *slot = v;
+        });
+        return;
+    }
+    #[cfg(not(feature = "parallel"))]
     for idx in 0..dst.len() {
         let mut v = fwd.data()[idx].clone();
         if flags.is_fluid_idx(idx as crate::general::IndexInt) {
@@ -330,7 +378,7 @@ pub fn reset_phi_in_obs(flags: &FlagGrid, sdf: &mut RealGrid) {
     }
 }
 
-pub fn advect_semi_lagrange<T: CubicCell + MacVal + ClampVal + Default + GridCellType>(flags: &FlagGrid, vel: &VecGrid, grid: &mut Grid<T>, order: i32, strength: Real, order_space: i32, clamp_mode: i32, order_trace: i32, dt: Real) -> Result<(), Error> {
+pub fn advect_semi_lagrange<T: CubicCell + MacVal + ClampVal + Default + GridCellType + Send + Sync>(flags: &FlagGrid, vel: &VecGrid, grid: &mut Grid<T>, order: i32, strength: Real, order_space: i32, clamp_mode: i32, order_trace: i32, dt: Real) -> Result<(), Error> {
     if order != 1 && order != 2 {
         return Err(Error::new("AdvectSemiLagrange: Only order 1 (regular SL) and 2 (MacCormack) supported"));
     }
