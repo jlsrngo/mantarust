@@ -53,10 +53,13 @@ fn emit(density: &mut RealGrid, temp: &mut RealGrid, center: Vec3, radius: f32, 
                 if fall <= 0.0 {
                     continue;
                 }
+                let h = (i as u32).wrapping_mul(73856093) ^ (j as u32).wrapping_mul(19349663) ^ (k as u32).wrapping_mul(83492791);
+                let clump = 0.45 + 0.55 * (((h >> 8) & 0xff) as f32 / 255.0);
+                let amt = fall * clump;
                 let dc = density.get_mut(i, j, k);
-                *dc = (*dc + amount_density * fall).min(1.0);
+                *dc = (*dc + amount_density * amt).min(1.0);
                 let tc = temp.get_mut(i, j, k);
-                *tc = (*tc + amount_temp * fall).min(1.5);
+                *tc = (*tc + amount_temp * amt).min(1.5);
             }
         }
     }
@@ -89,15 +92,21 @@ fn main() {
     let mut mg: Option<Box<dyn MgPrecondition>> = None;
 
     let mut parts = ParticleSystem::<BasicParticleData>::basic_new();
-    parts.add_particle(emitter);
-    parts.add_particle(Vec3::new(19.0, 5.0, 11.0));
-    parts.add_particle(Vec3::new(16.0, 8.0, 11.0));
+    for ox in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+        for oy in [-1.0f32, 0.0, 1.0] {
+            for oz in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+                if ox * ox + oy * oy + oz * oz <= 6.0 {
+                    parts.add_particle(emitter + Vec3::new(ox, oy, oz));
+                }
+            }
+        }
+    }
 
     let mut time = 0.0f32;
     for frame in 0..frames {
         time += dt;
         let pulse = 0.55 + 0.45 * (time * 1.9).sin();
-        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.05 + 0.25 * pulse, 0.12 + 0.38 * pulse);
+        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.04 + 0.20 * pulse, 0.12 + 0.38 * pulse);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
         apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
         let old_vel = vel.clone();
@@ -139,7 +148,8 @@ fn main() {
     let mut info: Option<String> = None;
     get_uni_file_size(uni.to_str().unwrap(), &mut x, &mut y, &mut z, &mut t, &mut info).unwrap();
     println!("density file: {}x{}x{} ({})", x, y, z, info.as_deref().unwrap_or(""));
-    for (i, p) in parts.data.iter().enumerate() {
+    println!("particles: {}", parts.data.len());
+    for (i, p) in parts.data.iter().take(5).enumerate() {
         println!("particle {}: position=({:.2}, {:.2}, {:.2}) flag={}", i, p.pos.x, p.pos.y, p.pos.z, p.flag);
     }
     println!("written to {}", out.display());

@@ -246,10 +246,16 @@ impl SmokePy {
                     if fall <= 0.0 {
                         continue;
                     }
+                    let h = (i as u32).wrapping_mul(73856093)
+                        ^ (j as u32).wrapping_mul(19349663)
+                        ^ (k as u32).wrapping_mul(83492791)
+                        ^ ((self.time * 10.0) as u32).wrapping_mul(2654435761);
+                    let clump = 0.45 + 0.55 * (((h >> 8) & 0xff) as f32 / 255.0);
+                    let amt = fall * clump;
                     let dc = self.density.get_mut(i, j, k);
-                    *dc = (*dc + density * fall).min(1.0);
+                    *dc = (*dc + density * amt).min(1.0);
                     let tc = self.temp.get_mut(i, j, k);
-                    *tc = (*tc + temp * fall).min(1.5);
+                    *tc = (*tc + temp * amt).min(1.5);
                 }
             }
         }

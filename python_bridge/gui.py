@@ -42,16 +42,20 @@ def main():
     def run():
         smoke = mp.Smoke(SIZE)
         parts = mp.ParticleSystem()
-        parts.add_particle(EMITTER)
-        parts.add_particle((19.0, 5.0, 11.0))
-        parts.add_particle((16.0, 8.0, 11.0))
+        for ox in (-2.0, -1.0, 0.0, 1.0, 2.0):
+            for oy in (-1.0, 0.0, 1.0):
+                for oz in (-2.0, -1.0, 0.0, 1.0, 2.0):
+                    if ox * ox + oy * oy + oz * oz <= 6.0:
+                        parts.add_particle((EMITTER[0] + ox, EMITTER[1] + oy, EMITTER[2] + oz))
         m0, cx0, cy0, cz0 = mp.grid_centroid(smoke.density())
         log.insert("end", "start: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (m0, cx0, cy0, cz0))
         draw_render(canvas, smoke, SIZE, parts.positions())
         for frame in range(FRAMES):
             pulse = 0.55 + 0.45 * math.sin((frame + 1) * DT * 1.9)
-            smoke.emit(EMITTER, 2.8 * (0.85 + 0.3 * pulse), 0.05 + 0.25 * pulse, 0.12 + 0.38 * pulse)
+            smoke.emit(EMITTER, 2.8 * (0.85 + 0.3 * pulse), 0.04 + 0.20 * pulse, 0.12 + 0.38 * pulse)
             smoke.step(DT)
+            for s in range(3):
+                parts.add_particle((EMITTER[0] + math.sin(frame * 12.9898 + s * 78.233) * 1.5, EMITTER[1] + 0.5 * math.sin(frame * 3.1 + s), EMITTER[2] + math.cos(frame * 9.7 + s * 2.3) * 1.5))
             parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
             if frame % 8 == 7 or frame == FRAMES - 1:
                 m, cx, cy, cz = mp.grid_centroid(smoke.density())
