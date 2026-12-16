@@ -65,7 +65,7 @@ fn emit(density: &mut RealGrid, temp: &mut RealGrid, center: Vec3, radius: f32, 
 fn main() {
     let size = Vec3i::new(32, 44, 22);
     let dt = 0.2f32;
-    let frames = 32;
+    let frames = 36;
     let dx = 1.0 / size.max() as f32;
     let emitter = Vec3::new(16.0, 5.0, 11.0);
 
@@ -96,7 +96,8 @@ fn main() {
     let mut time = 0.0f32;
     for frame in 0..frames {
         time += dt;
-        emit(&mut density, &mut temp, emitter, 2.8, 0.22, 0.45);
+        let pulse = 0.55 + 0.45 * (time * 1.9).sin();
+        emit(&mut density, &mut temp, emitter, 2.8 * (0.85 + 0.3 * pulse), 0.05 + 0.25 * pulse, 0.12 + 0.38 * pulse);
         add_buoyancy(&flags, &temp, &mut vel, Vec3::new(0.0, -1.0, 0.0), 1.2, false, dt);
         apply_simple_noise_vec3(&flags, &mut vel, &noise, 3.0 * dt, Some(&temp), time, dx);
         let old_vel = vel.clone();

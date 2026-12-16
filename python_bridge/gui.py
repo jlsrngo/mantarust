@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import math
 import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -8,7 +9,7 @@ import mantarust_py as mp
 
 SIZE = (32, 44, 22)
 DT = 0.2
-FRAMES = 32
+FRAMES = 64
 EMITTER = (16.0, 5.0, 11.0)
 RENDER_W = 320
 RENDER_H = 440
@@ -48,7 +49,8 @@ def main():
         log.insert("end", "start: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (m0, cx0, cy0, cz0))
         draw_render(canvas, smoke, SIZE, parts.positions())
         for frame in range(FRAMES):
-            smoke.emit(EMITTER, 2.8, 0.22, 0.45)
+            pulse = 0.55 + 0.45 * math.sin((frame + 1) * DT * 1.9)
+            smoke.emit(EMITTER, 2.8 * (0.85 + 0.3 * pulse), 0.05 + 0.25 * pulse, 0.12 + 0.38 * pulse)
             smoke.step(DT)
             parts.advect_in_grid(smoke.flags(), smoke.vel(), DT)
             if frame % 8 == 7 or frame == FRAMES - 1:
