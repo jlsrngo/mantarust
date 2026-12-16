@@ -26,16 +26,35 @@ def build_scene():
     return size, flags, vel, grid, parts
 
 
-def draw_slice(canvas, grid, size):
+def slice_color(v):
+    t = min(1.0, max(0.0, v)) ** 0.55
+    stops = [(0.0, (8, 10, 18)), (0.35, (20, 80, 120)), (0.7, (60, 180, 200)), (1.0, (255, 240, 200))]
+    for s in range(len(stops) - 1):
+        t0, c0 = stops[s]
+        t1, c1 = stops[s + 1]
+        if t <= t1:
+            f = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            r = int(c0[0] + (c1[0] - c0[0]) * f)
+            g = int(c0[1] + (c1[1] - c0[1]) * f)
+            b = int(c0[2] + (c1[2] - c0[2]) * f)
+            return "#%02x%02x%02x" % (r, g, b)
+    return "#fff0c8"
+
+
+def draw_slice(canvas, grid, size, particles=None):
     canvas.delete("all")
     kz = size[2] // 2
     cw = max(1, canvas.winfo_width() // size[0])
     ch = max(1, canvas.winfo_height() // size[1])
     for j in range(size[1]):
         for i in range(size[0]):
-            v = min(1.0, max(0.0, grid.get(i, j, kz)))
-            g = int(v * 255)
-            canvas.create_rectangle(i * cw, j * ch, (i + 1) * cw, (j + 1) * ch, fill="#%02x%02x%02x" % (g, g, g), outline="")
+            canvas.create_rectangle(i * cw, j * ch, (i + 1) * cw, (j + 1) * ch, fill=slice_color(grid.get(i, j, kz)), outline="")
+    if particles:
+        for px, py, _pz in particles:
+            x = px * cw
+            y = py * ch
+            r = 6
+            canvas.create_oval(x - r, y - r, x + r, y + r, fill="#ff4040", outline="#ffffff")
 
 
 def main():
@@ -43,7 +62,7 @@ def main():
     root.title("mantarust smoke scene")
     log = tk.Text(root, width=64, height=14)
     log.pack(side="bottom", fill="x")
-    canvas = tk.Canvas(root, width=480, height=320, bg="#202020")
+    canvas = tk.Canvas(root, width=640, height=420, bg="#080a12")
     canvas.pack(fill="both", expand=True)
     state = {}
 
@@ -54,14 +73,14 @@ def main():
         dt = 0.25
         m0, cx, cy, cz = mp.grid_centroid(grid)
         log.insert("end", "start: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (m0, cx, cy, cz))
-        draw_slice(canvas, grid, size)
+        draw_slice(canvas, grid, size, parts.positions())
         for step in range(8):
             mp.advect_semi_lagrange(flags, vel, grid, dt)
             parts.advect_in_grid(flags, vel, dt)
             m, cx, cy, cz = mp.grid_centroid(grid)
             log.insert("end", "step %d: mass=%.3f center=(%.2f, %.2f, %.2f)\n" % (step + 1, m, cx, cy, cz))
             log.see("end")
-            draw_slice(canvas, grid, size)
+            draw_slice(canvas, grid, size, parts.positions())
             root.update()
         out = tempfile.mkdtemp(prefix="mantarust_py_gui_")
         uni = os.path.join(out, "density.uni")
